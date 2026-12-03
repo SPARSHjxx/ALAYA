@@ -49,6 +49,8 @@ interface DashboardPageProps {
   onDisconnectEsp32Ble: () => void;
   onConnectEsp32Serial: () => void;
   onDisconnectEsp32Serial: () => void;
+  serialBaudRate: number;
+  onChangeSerialBaudRate: (baud: number) => void;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
@@ -85,6 +87,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onDisconnectEsp32Ble,
   onConnectEsp32Serial,
   onDisconnectEsp32Serial,
+  serialBaudRate,
+  onChangeSerialBaudRate,
 }) => {
   const serialSupported = isWebSerialSupported();
   const { t, currentLanguage } = useLanguage();
@@ -102,7 +106,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             {connectionStatus === 'connected' ? (
               <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-mono font-bold bg-[#C6F432]/20 text-[#C6F432] border border-[#C6F432]/50 shadow-[0_0_12px_rgba(198,244,50,0.3)]">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#C6F432] animate-pulse" />
-                Live (115200 baud)
+                Live ({serialBaudRate} baud)
               </span>
             ) : connectionStatus === 'simulated' ? (
               <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-mono font-bold bg-[#2F86FF]/20 text-[#2F86FF] border border-[#2F86FF]/50 shadow-[0_0_12px_rgba(47,134,255,0.3)]">
@@ -134,13 +138,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           ) : (
             <>
               {serialSupported ? (
-                <button
-                  onClick={onConnect}
-                  className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-xl font-heading font-bold text-xs text-white bg-[#2F86FF] hover:bg-[#2570d8] shadow-[0_0_20px_rgba(47,134,255,0.4)] transition-all transform hover:-translate-y-0.5 active:translate-y-0"
-                >
-                  <Usb className="w-4 h-4" />
-                  {t('dashConnectBtn')}
-                </button>
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="Arduino Serial Baud Rate"
+                    value={serialBaudRate}
+                    onChange={(e) => onChangeSerialBaudRate(Number(e.target.value))}
+                    className="px-2.5 py-2.5 rounded-xl bg-[#0A1433] border border-[#2F86FF]/40 text-xs font-mono text-[#C6F432] outline-none cursor-pointer"
+                    title="Match your Arduino Serial.begin(...) baud rate"
+                  >
+                    <option value={115200}>115200 baud</option>
+                    <option value={9600}>9600 baud</option>
+                  </select>
+                  <button
+                    onClick={onConnect}
+                    className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-xl font-heading font-bold text-xs text-white bg-[#2F86FF] hover:bg-[#2570d8] shadow-[0_0_20px_rgba(47,134,255,0.4)] transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
+                  >
+                    <Usb className="w-4 h-4" />
+                    {t('dashConnectBtn')}
+                  </button>
+                </div>
               ) : null}
 
               {/* Demo Simulator Toggle */}

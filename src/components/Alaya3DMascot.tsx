@@ -1,6 +1,5 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 interface Alaya3DMascotProps {
   /** 0 = Clean (Green), 1 = Plan (Amber), 2 = Urgent (Red) */
@@ -10,6 +9,49 @@ interface Alaya3DMascotProps {
   /** Compact framing for small launcher badge */
   compact?: boolean;
   className?: string;
+}
+
+const MASCOT_HTML_PATH = '/assets/aistudio/ALAYA_3D_Mascot_98cdef8c.html';
+
+interface MascotAssets {
+  texImg: HTMLImageElement;
+  depImg: HTMLImageElement;
+}
+
+let cachedAssetsPromise: Promise<MascotAssets> | null = null;
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to decode 3D mascot image asset'));
+    img.src = src;
+  });
+}
+
+function loadMascotAssets(): Promise<MascotAssets> {
+  if (cachedAssetsPromise) return cachedAssetsPromise;
+  cachedAssetsPromise = (async () => {
+    const res = await fetch(MASCOT_HTML_PATH);
+    if (!res.ok) {
+      throw new Error(`Failed to load ${MASCOT_HTML_PATH} (${res.status})`);
+    }
+    const html = await res.text();
+    const texMatch = html.match(/var\s+TEX\s*=\s*"([^"]+)"/);
+    const depMatch = html.match(/var\s+DEP\s*=\s*"([^"]+)"/);
+    if (!texMatch?.[1] || !depMatch?.[1]) {
+      throw new Error('Could not find TEX/DEP data in mascot HTML');
+    }
+    const [texImg, depImg] = await Promise.all([
+      loadImage(texMatch[1]),
+      loadImage(depMatch[1]),
+    ]);
+    return { texImg, depImg };
+  })().catch((err) => {
+    cachedAssetsPromise = null;
+    throw err;
+  });
+  return cachedAssetsPromise;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -26,6 +68,12 @@ function detectSoftwareWebGL(): boolean {
     return true;
   }
 }
+
+const BAND_COLORS: Record<0 | 1 | 2, number> = {
+  0: 0x3bb54a,
+  1: 0xf5b301,
+  2: 0xe0525a,
+};
 
 export const Alaya3DMascot: React.FC<Alaya3DMascotProps> = ({
   band = 0,
@@ -46,7 +94,7 @@ export const Alaya3DMascot: React.FC<Alaya3DMascotProps> = ({
 
     const isSoftwareGl = detectSoftwareWebGL();
     const width = Math.max(48, container.clientWidth || (compact ? 64 : 360));
-    const height = Math.max(48, container.clientHeight || (compact ? 64 : 190));
+    const height = Math.max(48, container.clientHeight || (compact ? 64 : 210));
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -60,8 +108,7 @@ export const Alaya3DMascot: React.FC<Alaya3DMascotProps> = ({
     }
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMapping = THREE.NoToneMapping;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
@@ -72,275 +119,151 @@ export const Alaya3DMascot: React.FC<Alaya3DMascotProps> = ({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
+    const aspect = width / height;
+    const camera = new THREE.PerspectiveCamera(
+      compact ? 29 : aspect < 0.7 ? 40 : 28,
+      aspect,
+      0.1,
+      100
+    );
+    camera.position.set(0, 0, compact ? 15.8 : 16.6);
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
-    scene.environment = envTarget.texture;
-    roomEnv.dispose();
-    pmremGenerator.dispose();
+    // Compensate for Three.js modern physical light units (r155+ PI scaling) + clean studio fill
+    scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xe8f4ff, 1.85));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    dirLight.position.set(2, 3, 7);
+    scene.add(dirLight);
 
-    const cam = new THREE.PerspectiveCamera(compact ? 35 : 38, width / height, 0.1, 100);
-    if (compact) {
-      cam.position.set(0.35, 2.7, 9.6);
-      cam.lookAt(0.2, 2.3, 0);
-    } else {
-      cam.position.set(0.6, 3.25, 11.2);
-      cam.lookAt(0.35, 2.2, 0);
-    }
-
-    // Warm/cool studio rig matching the ALAYA 3D mascot look
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x2a4f6e, 0.9);
-    scene.add(hemi);
-
-    const keyLight = new THREE.DirectionalLight(0xfffaf0, 0.85);
-    keyLight.position.set(4, 8, 6);
-    scene.add(keyLight);
-
-    const rimLight = new THREE.DirectionalLight(0x7fffe0, 0.45);
-    rimLight.position.set(-5, 3, -4);
+    const rimLight = new THREE.DirectionalLight(0xb8f3ff, 0.55);
+    rimLight.position.set(-3, 2, 4);
     scene.add(rimLight);
 
-    // Subtle soft teal/aqua circular halo behind mascot
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: 0x2f86ff,
+    const pivot = new THREE.Group();
+    pivot.position.z = -0.6;
+    scene.add(pivot);
+
+    // Ground shadow + subtle hygiene band ring
+    const shadowGeo = new THREE.CircleGeometry(1.75, 40);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x050918,
       transparent: true,
-      opacity: compact ? 0.14 : 0.12,
+      opacity: 0.35,
+      depthWrite: false,
     });
-    const bgHalo = new THREE.Mesh(new THREE.CircleGeometry(4.4, 48), haloMat);
-    bgHalo.position.set(0.35, 2.4, -3.5);
-    scene.add(bgHalo);
-
-    const mascotGroup = new THREE.Group();
-    scene.add(mascotGroup);
-
-    const geometries: THREE.BufferGeometry[] = [];
-    const materials: THREE.Material[] = [haloMat];
-
-    const trackGeo = <T extends THREE.BufferGeometry>(geo: T): T => {
-      geometries.push(geo);
-      return geo;
-    };
-    const trackMat = <T extends THREE.Material>(mat: T): T => {
-      materials.push(mat);
-      return mat;
-    };
-
-    const std = (color: number, roughness = 0.3, metalness = 0.05) =>
-      trackMat(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
-    const basic = (color: number, extra?: THREE.MeshBasicMaterialParameters) =>
-      trackMat(new THREE.MeshBasicMaterial({ color, ...extra }));
-
-    const porc = std(0xffffff, 0.18, 0.06);
-    const grey = std(0xdde6ee, 0.45, 0.04);
-    const navy = std(0x12304a, 0.28, 0.12);
-
-    const upVec = new THREE.Vector3(0, 1, 0);
-    const tmpDir = new THREE.Vector3();
-    const limb = (a: THREE.Vector3, b: THREE.Vector3, r: number, mat: THREE.Material) => {
-      tmpDir.subVectors(b, a);
-      const len = tmpDir.length();
-      const mesh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r, r, len, 18)), mat);
-      mesh.position.copy(a).addScaledVector(tmpDir, 0.5);
-      mesh.quaternion.setFromUnitVectors(upVec, tmpDir.clone().normalize());
-      return mesh;
-    };
-
-    // Soft ground contact shadow
-    const shadowMat = basic(0x000000, { transparent: true, opacity: 0.26, depthWrite: false });
-    const shadow = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(2.3, 40)), shadowMat);
+    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.02;
-    shadow.scale.set(1.3, 1, 1);
-    mascotGroup.add(shadow);
+    shadow.scale.set(1, 0.55, 1);
+    shadow.position.y = -3.95;
+    scene.add(shadow);
 
-    // Base & Bowl
-    const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.85, 1.05, 0.55, 28)), grey);
-    base.position.y = 0.28;
-    mascotGroup.add(base);
-
-    const bowl = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(1.3, 36, 26)), porc);
-    bowl.scale.set(1, 0.78, 1.15);
-    bowl.position.y = 1.0;
-    mascotGroup.add(bowl);
-
-    const seat = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.05, 0.2, 18, 40)), grey);
-    seat.rotation.x = Math.PI / 2;
-    seat.scale.set(1, 1.2, 1);
-    seat.position.set(0, 1.68, 0.45);
-    mascotGroup.add(seat);
-
-    const water = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(0.88, 32)),
-      std(0x8fd3f0, 0.1, 0.15)
-    );
-    water.rotation.x = -Math.PI / 2;
-    water.scale.set(1, 1.2, 1);
-    water.position.set(0, 1.62, 0.45);
-    mascotGroup.add(water);
-
-    // Tank & Lid
-    const tank = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.5, 2.5, 1.2)), porc);
-    tank.position.set(0, 2.85, -0.2);
-    mascotGroup.add(tank);
-
-    const lid = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.7, 0.26, 1.4)), grey);
-    lid.position.set(0, 4.2, -0.2);
-    mascotGroup.add(lid);
-
-    // Three Hygiene Traffic Lights (Green, Amber, Red)
-    const lightColors = [0x34c759, 0xffb020, 0xe5484d];
-    const lightMeshes: THREE.Mesh[] = [];
-    for (let i = 0; i < 3; i++) {
-      const lightMat = trackMat(
-        new THREE.MeshStandardMaterial({
-          color: lightColors[i],
-          emissive: lightColors[i],
-          emissiveIntensity: 0.45,
-          roughness: 0.2,
-          metalness: 0.1,
-        })
-      );
-      const bulb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.16, 18, 14)), lightMat);
-      bulb.position.set(-0.4 + i * 0.4, 4.46, 0.2);
-      mascotGroup.add(bulb);
-      lightMeshes.push(bulb);
-    }
-
-    // Smart Screen Face
-    const scr = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.9, 1.7, 0.08)), navy);
-    scr.position.set(0, 2.85, 0.42);
-    mascotGroup.add(scr);
-
-    const cyanMat = basic(0x7fffe0);
-    const whiteMat = basic(0xffffff);
-    const eyeGeo = trackGeo(new THREE.SphereGeometry(1, 20, 14));
-    const eyeHiGeo = trackGeo(new THREE.SphereGeometry(0.035, 10, 8));
-    [-0.42, 0.42].forEach((x) => {
-      const eye = new THREE.Mesh(eyeGeo, cyanMat);
-      eye.scale.set(0.13, 0.2, 0.05);
-      eye.position.set(x, 3.12, 0.5);
-      mascotGroup.add(eye);
-
-      const hi = new THREE.Mesh(eyeHiGeo, whiteMat);
-      hi.position.set(x + 0.03, 3.2, 0.55);
-      mascotGroup.add(hi);
+    const bandRingGeo = new THREE.RingGeometry(1.45, 1.72, 48);
+    const bandRingMat = new THREE.MeshBasicMaterial({
+      color: BAND_COLORS[bandRef.current],
+      transparent: true,
+      opacity: 0.5,
+      side: THREE.DoubleSide,
+      depthWrite: false,
     });
+    const bandRing = new THREE.Mesh(bandRingGeo, bandRingMat);
+    bandRing.rotation.x = -Math.PI / 2;
+    bandRing.scale.set(1, 0.55, 1);
+    bandRing.position.y = -3.93;
+    scene.add(bandRing);
 
-    const smile = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.34, 0.045, 12, 28, Math.PI)),
-      cyanMat
-    );
-    smile.rotation.z = Math.PI;
-    smile.position.set(0, 2.78, 0.5);
-    mascotGroup.add(smile);
+    const geometries: THREE.BufferGeometry[] = [shadowGeo, bandRingGeo];
+    const materials: THREE.Material[] = [shadowMat, bandRingMat];
+    const textures: THREE.Texture[] = [];
 
-    const pinkMat = basic(0xff8fa3);
-    const cheekGeo = trackGeo(new THREE.CircleGeometry(0.1, 16));
-    [-0.72, 0.72].forEach((x) => {
-      const cheek = new THREE.Mesh(cheekGeo, pinkMat);
-      cheek.position.set(x, 2.65, 0.47);
-      mascotGroup.add(cheek);
-    });
+    let disposed = false;
 
-    // Verified Hygiene Checkmark Badge
-    const badge = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.27, 0.27, 0.06, 28)),
-      std(0x34c759, 0.35, 0.05)
-    );
-    badge.rotation.x = Math.PI / 2;
-    badge.position.set(0, 0.95, 1.5);
-    mascotGroup.add(badge);
+    loadMascotAssets()
+      .then(({ texImg, depImg }) => {
+        if (disposed) return;
 
-    const tick1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.2, 0.03)), whiteMat);
-    tick1.rotation.z = 0.75;
-    tick1.position.set(-0.07, 0.9, 1.55);
-    mascotGroup.add(tick1);
+        const depCanvas = document.createElement('canvas');
+        depCanvas.width = depImg.width;
+        depCanvas.height = depImg.height;
+        const ctx = depCanvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(depImg, 0, 0);
+        const dd = ctx.getImageData(0, 0, depCanvas.width, depCanvas.height).data;
+        const dw = depCanvas.width;
+        const dh = depCanvas.height;
 
-    const tick2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.36, 0.03)), whiteMat);
-    tick2.rotation.z = -0.7;
-    tick2.position.set(0.07, 0.96, 1.55);
-    mascotGroup.add(tick2);
+        const ASPECT = 0.75;
+        const h = 7.6;
+        const w = h * ASPECT;
+        const SX = dw - 1;
+        const SY = dh - 1;
 
-    // Left Arm + Wooden Mop
-    const armMat = std(0xf4f7fa, 0.35, 0.02);
-    const handGeo = trackGeo(new THREE.SphereGeometry(0.22, 18, 14));
-    const makeHand = (p: THREE.Vector3) => {
-      const h = new THREE.Mesh(handGeo, armMat);
-      h.position.copy(p);
-      return h;
-    };
+        const planeGeo = new THREE.PlaneGeometry(w, h, SX, SY);
+        const pos = planeGeo.attributes.position;
+        for (let j = 0; j <= SY; j++) {
+          for (let i = 0; i <= SX; i++) {
+            const v = dd[(j * dw + i) * 4] / 255;
+            pos.setZ(j * (SX + 1) + i, v * 1.25);
+          }
+        }
+        planeGeo.computeVertexNormals();
+        geometries.push(planeGeo);
 
-    const leftHandPos = new THREE.Vector3(-2.05, 1.1, 0.5);
-    mascotGroup.add(limb(new THREE.Vector3(-1.25, 2.5, 0), leftHandPos, 0.11, armMat));
-    mascotGroup.add(makeHand(leftHandPos));
+        const tex = new THREE.Texture(texImg);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+        tex.needsUpdate = true;
+        textures.push(tex);
 
-    const woodMat = std(0x8b5e3c, 0.68, 0.02);
-    mascotGroup.add(
-      limb(new THREE.Vector3(-2.2, 3.7, 0.5), new THREE.Vector3(-2.0, 0.4, 0.5), 0.07, woodMat)
-    );
+        const frontMat = new THREE.MeshStandardMaterial({
+          map: tex,
+          emissiveMap: tex,
+          emissive: new THREE.Color(0xffffff),
+          emissiveIntensity: 0.48,
+          roughness: 0.45,
+          metalness: 0.02,
+          alphaTest: 0.5,
+          side: THREE.FrontSide,
+        });
+        const backMat = new THREE.MeshStandardMaterial({
+          map: tex,
+          emissiveMap: tex,
+          emissive: new THREE.Color(0xdbe3f5),
+          emissiveIntensity: 0.3,
+          roughness: 0.6,
+          metalness: 0.02,
+          alphaTest: 0.5,
+          side: THREE.BackSide,
+          color: 0xdbe3f5,
+        });
+        materials.push(frontMat, backMat);
 
-    const mopHead = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.95, 0.26, 0.55)),
-      std(0xf2c94c, 0.55, 0.02)
-    );
-    mopHead.position.set(-1.98, 0.33, 0.5);
-    mascotGroup.add(mopHead);
+        const frontMesh = new THREE.Mesh(planeGeo, frontMat);
+        const backMesh = new THREE.Mesh(planeGeo, backMat);
+        pivot.add(frontMesh);
+        pivot.add(backMesh);
 
-    const bristleMat = std(0xffe08a, 0.75, 0.0);
-    const bristleGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.05, 0.3, 10));
-    for (let j = 0; j < 5; j++) {
-      const strand = new THREE.Mesh(bristleGeo, bristleMat);
-      strand.position.set(-2.34 + j * 0.18, 0.1, 0.5);
-      mascotGroup.add(strand);
-    }
+        if (!isSoftwareGl) {
+          renderer.compile(scene, camera);
+        }
+      })
+      .catch(() => {
+        // Ignore transient asset fetch errors
+      });
 
-    // Waving Right Arm
-    const waveArm = new THREE.Group();
-    waveArm.position.set(1.25, 2.7, 0);
-    const rightHandPos = new THREE.Vector3(0.95, 1.05, 0.3);
-    waveArm.add(limb(new THREE.Vector3(0, 0, 0), rightHandPos, 0.11, armMat));
-    waveArm.add(makeHand(rightHandPos));
-    mascotGroup.add(waveArm);
-
-    // Zero-Camera Privacy Badge
-    const signGroup = new THREE.Group();
-    signGroup.position.set(3.1, 1.9, 0.3);
-    const redSignMat = basic(0xe5484d);
-    const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.55, 0.07, 14, 34)), redSignMat);
-    signGroup.add(ring);
-
-    const camBody = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.5, 0.34, 0.1)),
-      std(0x6b7280, 0.5, 0.25)
-    );
-    signGroup.add(camBody);
-
-    const slash = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 10)),
-      redSignMat
-    );
-    slash.rotation.z = -0.78;
-    slash.position.z = 0.08;
-    signGroup.add(slash);
-    mascotGroup.add(signGroup);
-
-    if (!isSoftwareGl) {
-      renderer.compile(scene, cam);
-    }
-
-    // Pointer Drag Controls
-    let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
-    let tiltX = 0;
+    // Pointer Drag Controls matching the mascot HTML interaction
+    let drag = false;
+    let lx = 0;
+    let ly = 0;
+    let ry = 0;
+    let rx = 0;
+    const MAXY = 1.25;
     const canvas = renderer.domElement;
 
     const onPointerDown = (e: PointerEvent) => {
       if (!interactive) return;
-      dragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
+      drag = true;
+      lx = e.clientX;
+      ly = e.clientY;
       try {
         canvas.setPointerCapture(e.pointerId);
       } catch {
@@ -350,15 +273,17 @@ export const Alaya3DMascot: React.FC<Alaya3DMascotProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!dragging) return;
-      mascotGroup.rotation.y += (e.clientX - lastX) * 0.012;
-      tiltX = THREE.MathUtils.clamp(tiltX + (e.clientY - lastY) * 0.005, -0.35, 0.35);
-      lastX = e.clientX;
-      lastY = e.clientY;
+      if (!drag) return;
+      ry += (e.clientX - lx) * 0.01;
+      rx += (e.clientY - ly) * 0.005;
+      lx = e.clientX;
+      ly = e.clientY;
+      ry = Math.max(-MAXY, Math.min(MAXY, ry));
+      rx = Math.max(-0.25, Math.min(0.25, rx));
     };
 
     const onPointerUp = () => {
-      dragging = false;
+      drag = false;
       if (interactive) canvas.style.cursor = 'grab';
     };
 
@@ -370,21 +295,24 @@ export const Alaya3DMascot: React.FC<Alaya3DMascotProps> = ({
       canvas.addEventListener('pointercancel', onPointerUp);
     }
 
-    // Responsive resizing
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const w = Math.max(48, Math.floor(entry.contentRect.width));
         const h = Math.max(48, Math.floor(entry.contentRect.height));
-        cam.aspect = w / h;
-        cam.updateProjectionMatrix();
-        renderer.setSize(w, h);
+        const nextAspect = w / h;
+        camera.aspect = nextAspect;
+        camera.fov = compact ? 29 : nextAspect < 0.7 ? 40 : 28;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
       }
     });
     resizeObserver.observe(container);
 
-    let frameId = 0;
-    let disposed = false;
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const startTime = performance.now();
+    let frameId = 0;
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -410,38 +338,34 @@ export const Alaya3DMascot: React.FC<Alaya3DMascotProps> = ({
       frameId = window.setTimeout(poll, 5);
     };
 
-    const tick = () => {
+    const loop = () => {
       if (disposed) return;
       const t = (performance.now() - startTime) / 1000;
 
-      if (!dragging) {
-        const targetRotY = Math.sin(t * 0.7) * 0.45;
-        mascotGroup.rotation.y += (targetRotY - mascotGroup.rotation.y) * 0.03;
-        tiltX += (0 - tiltX) * 0.04;
+      if (!drag) {
+        ry *= 0.985;
+        rx *= 0.95;
       }
+      const sway = reduceMotion
+        ? 0
+        : Math.sin(t * 0.7) * 0.28 * Math.min(1, Math.max(0, 1 - Math.abs(ry) * 2));
+      pivot.rotation.y = ry + sway;
+      pivot.rotation.x = rx;
+      pivot.position.y = reduceMotion ? 0 : Math.sin(t * 1.8) * 0.06;
+      shadow.scale.x = 1 - (reduceMotion ? 0 : Math.sin(t * 1.8) * 0.04);
 
-      mascotGroup.rotation.x = tiltX;
-      mascotGroup.position.y = Math.abs(Math.sin(t * 2)) * 0.05;
-      waveArm.rotation.z = Math.sin(t * 5) * 0.3;
+      bandRingMat.color.setHex(BAND_COLORS[bandRef.current]);
+      bandRingMat.opacity = reduceMotion ? 0.5 : 0.38 + Math.sin(t * 2.5) * 0.14;
 
-      // Sync active ALAYA hygiene band on the 3 top lights
-      const activeBand = bandRef.current;
-      for (let i = 0; i < lightMeshes.length; i++) {
-        const mat = lightMeshes[i].material as THREE.MeshStandardMaterial;
-        const isActive = i === activeBand;
-        mat.emissiveIntensity = isActive ? 1.35 + Math.sin(t * 4) * 0.25 : 0.2;
-        lightMeshes[i].scale.setScalar(isActive ? 1.15 : 0.9);
-      }
-
-      renderer.render(scene, cam);
+      renderer.render(scene, camera);
       if (isSoftwareGl) {
-        afterDraw(tick);
+        afterDraw(loop);
       } else {
-        frameId = window.requestAnimationFrame(tick);
+        frameId = window.requestAnimationFrame(loop);
       }
     };
 
-    tick();
+    loop();
 
     return () => {
       disposed = true;
@@ -456,7 +380,7 @@ export const Alaya3DMascot: React.FC<Alaya3DMascotProps> = ({
       }
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
-      envTarget.dispose();
+      textures.forEach((tex) => tex.dispose());
       renderer.dispose();
       if (canvas.parentNode === container) {
         container.removeChild(canvas);
@@ -468,7 +392,7 @@ export const Alaya3DMascot: React.FC<Alaya3DMascotProps> = ({
     <div
       ref={mountRef}
       className={`relative w-full h-full select-none ${className}`}
-      aria-label="Interactive 3D ALAYA washroom mascot"
+      aria-label="3D ALAYA mascot. Drag to rotate."
     />
   );
 };

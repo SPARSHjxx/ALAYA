@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Send, RotateCcw, AlertOctagon, RefreshCw, Sparkles, Check, Droplets, Users } from 'lucide-react';
-import { serialManager } from '../services/serialManager';
+import { Send, RotateCcw, AlertOctagon, RefreshCw, Sparkles, Check, Droplets, Users, ChevronDown, ChevronUp, Copy } from 'lucide-react';
+import { serialManager, ALAYA_HARDWARE_SKETCH } from '../services/serialManager';
 import { ConnectionStatus } from '../types';
 
 interface CommandPanelProps {
@@ -11,6 +11,18 @@ interface CommandPanelProps {
 export const CommandPanel: React.FC<CommandPanelProps> = ({ connectionStatus }) => {
   const [sendingCmd, setSendingCmd] = useState<string | null>(null);
   const [lastFeedback, setLastFeedback] = useState<string | null>(null);
+  const [showSketch, setShowSketch] = useState(false);
+  const [copiedSketch, setCopiedSketch] = useState(false);
+
+  const handleCopySketch = async () => {
+    try {
+      await navigator.clipboard.writeText(ALAYA_HARDWARE_SKETCH);
+      setCopiedSketch(true);
+      setTimeout(() => setCopiedSketch(false), 2500);
+    } catch {
+      // Ignore clipboard restriction
+    }
+  };
 
   const handleSendCommand = async (cmd: string, label: string) => {
     try {
@@ -170,6 +182,39 @@ export const CommandPanel: React.FC<CommandPanelProps> = ({ connectionStatus }) 
           <span className="font-mono text-[11px] text-[#C6F432] bg-[#C6F432]/10 px-2 py-0.5 rounded border border-[#C6F432]/30 animate-pulse">
             {lastFeedback}
           </span>
+        )}
+      </div>
+
+      {/* Collapsible Arduino Sketch for MQ-137 + Water Sensor */}
+      <div className="mt-3 pt-2.5 border-t border-white/10">
+        <button
+          type="button"
+          onClick={() => setShowSketch((v) => !v)}
+          className="inline-flex items-center gap-1.5 text-xs font-mono text-[#2F86FF] hover:text-white transition-colors cursor-pointer"
+        >
+          {showSketch ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          <span>Arduino Code for MQ-137 + Water Sensor (Copy &amp; Upload)</span>
+        </button>
+
+        {showSketch && (
+          <div className="mt-2.5 rounded-xl bg-[#060B1C] border border-[#2F86FF]/25 overflow-hidden">
+            <div className="flex items-center justify-between px-3 py-2 border-b border-white/10">
+              <span className="text-[11px] font-mono text-[#C6F432]">
+                ALAYA_MQ137_Water.ino · Pins A0 (MQ-137) &amp; A1 (Water)
+              </span>
+              <button
+                type="button"
+                onClick={handleCopySketch}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#2F86FF]/20 hover:bg-[#2F86FF]/35 text-xs font-mono text-white border border-[#2F86FF]/40 cursor-pointer"
+              >
+                {copiedSketch ? <Check className="w-3 h-3 text-[#C6F432]" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedSketch ? 'Copied!' : 'Copy Sketch'}</span>
+              </button>
+            </div>
+            <pre className="p-3 text-[11px] font-mono text-[#9AA3B5] overflow-x-auto max-h-52 leading-relaxed">
+              {ALAYA_HARDWARE_SKETCH}
+            </pre>
+          </div>
         )}
       </div>
     </div>

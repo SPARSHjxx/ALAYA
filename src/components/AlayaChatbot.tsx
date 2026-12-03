@@ -498,7 +498,13 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
                 </button>
               </div>
               {show3DStage && (
-                <div className="w-full h-[168px]">
+                <div
+                  className="w-full h-[204px]"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 50% 45%, rgba(47, 134, 255, 0.28) 0%, rgba(16, 28, 64, 0.72) 58%, rgba(6, 11, 28, 1) 100%)',
+                  }}
+                >
                   <Alaya3DMascot band={telemetry.band} interactive />
                 </div>
               )}
@@ -635,7 +641,13 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
             <X className="w-5 h-5 text-[#C6F432]" />
           </div>
         ) : using3DMascot ? (
-          <div className="relative w-16 h-16 rounded-2xl overflow-hidden border-2 border-[#C6F432]/85 bg-[#0A1433] shadow-[0_8px_28px_rgba(47,134,255,0.5)] group-hover:scale-105 transition-transform">
+          <div
+            className="relative w-16 h-16 rounded-2xl overflow-hidden border-2 border-[#C6F432]/85 shadow-[0_8px_28px_rgba(47,134,255,0.5)] group-hover:scale-105 transition-transform"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 45%, rgba(47, 134, 255, 0.35) 0%, rgba(10, 20, 51, 1) 100%)',
+            }}
+          >
             <Alaya3DMascot band={telemetry.band} compact interactive={false} />
           </div>
         ) : mascotEnabled && customMascotSrc ? (

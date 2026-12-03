@@ -88,6 +88,14 @@ function AppContent() {
   });
   const [esp32BleName, setEsp32BleName] = useState<string | null>(null);
   const [esp32SerialConnected, setEsp32SerialConnected] = useState<boolean>(false);
+  const [serialBaudRate, setSerialBaudRate] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('alaya_serial_baud'));
+      return saved === 9600 ? 9600 : 115200;
+    } catch {
+      return 115200;
+    }
+  });
   const prevWetRef = useRef<0 | 1>(INITIAL_TELEMETRY.wet);
   const sampleCounterRef = useRef<number>(0);
   const [activeReports, setActiveReports] = useState<ActiveReportItem[]>([
@@ -682,9 +690,18 @@ function AppContent() {
     }
   }, [telemetry.wet, autoMopEnabled, cooldownUntil, triggerMopDispatch]);
 
+  const handleChangeSerialBaudRate = useCallback((baud: number) => {
+    setSerialBaudRate(baud);
+    try {
+      localStorage.setItem('alaya_serial_baud', String(baud));
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
   const handleConnectBox = async () => {
     try {
-      await serialManager.connect();
+      await serialManager.connect(serialBaudRate);
     } catch (err: any) {
       showToast(err.message || 'Connection failed');
     }
@@ -808,6 +825,8 @@ function AppContent() {
             onDisconnectEsp32Ble={handleDisconnectEsp32Ble}
             onConnectEsp32Serial={handleConnectEsp32Serial}
             onDisconnectEsp32Serial={handleDisconnectEsp32Serial}
+            serialBaudRate={serialBaudRate}
+            onChangeSerialBaudRate={handleChangeSerialBaudRate}
           />
         )}
 
