@@ -17,10 +17,18 @@ import {
   Cpu,
   Copy,
   Check,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  Square,
+  Radar,
+  Power,
 } from 'lucide-react';
 import { VacuumIntegrationState } from '../types';
 import {
   Esp32Transport,
+  Esp32TelemetryState,
   ESP32_SAMPLE_SKETCH,
   isWebBluetoothSupported,
   isWebSerialSupportedEsp32,
@@ -46,6 +54,8 @@ interface AgaroVacuumCardProps {
   onChangeEsp32WifiUrl: (url: string) => void;
   esp32BleName: string | null;
   esp32SerialConnected: boolean;
+  esp32Telemetry: Esp32TelemetryState;
+  onSendEsp32Command: (cmd: string) => void;
   onConnectEsp32Ble: () => void;
   onDisconnectEsp32Ble: () => void;
   onConnectEsp32Serial: () => void;
@@ -79,6 +89,8 @@ export const AgaroVacuumCard: React.FC<AgaroVacuumCardProps> = ({
   onChangeEsp32WifiUrl,
   esp32BleName,
   esp32SerialConnected,
+  esp32Telemetry,
+  onSendEsp32Command,
   onConnectEsp32Ble,
   onDisconnectEsp32Ble,
   onConnectEsp32Serial,
@@ -302,6 +314,114 @@ export const AgaroVacuumCard: React.FC<AgaroVacuumCardProps> = ({
         </div>
       )}
 
+      {/* DIY Roomba Bluetooth Live Ultrasonic + Manual Drive Strip */}
+      {isEsp32Mode && (
+        <div className="p-4 rounded-xl bg-[#0A1433] border border-[#2F86FF]/25 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+          <div className="lg:col-span-5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-mono">
+              <span className="inline-flex items-center gap-1.5 text-[#9AA3B5]">
+                <Radar className="w-3.5 h-3.5 text-[#2F86FF]" />
+                <span>Ultrasonic (Trig 5 / Echo 18)</span>
+              </span>
+              <span
+                className={`font-bold tabular-nums ${
+                  esp32Telemetry.distanceCm === null
+                    ? 'text-[#9AA3B5]'
+                    : esp32Telemetry.distanceCm > 0 && esp32Telemetry.distanceCm < 10
+                    ? 'text-[#E0525A]'
+                    : esp32Telemetry.distanceCm > 0 && esp32Telemetry.distanceCm <= 25
+                    ? 'text-[#F5B301]'
+                    : 'text-[#3BB54A]'
+                }`}
+              >
+                {esp32Telemetry.distanceCm !== null ? `${esp32Telemetry.distanceCm} cm` : '-- cm'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+              <span className="px-2 py-0.5 rounded bg-[#060B1C] border border-white/10 text-white">
+                Mode: {esp32Telemetry.robotState}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded border ${
+                  esp32Telemetry.mopRelayOn
+                    ? 'bg-[#C6F432]/15 border-[#C6F432]/50 text-[#C6F432]'
+                    : 'bg-[#060B1C] border-white/10 text-[#9AA3B5]'
+                }`}
+              >
+                Relay 27: {esp32Telemetry.mopRelayOn ? 'ON (LOW)' : 'OFF (HIGH)'}
+              </span>
+            </div>
+
+            <div className="text-[10px] font-mono text-[#9AA3B5]">
+              Pins: IN1=26, IN2=25, IN3=33, IN4=32 · Danger &lt;10cm · Obstacle ≤25cm · Clear &gt;35cm
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 flex flex-wrap items-center justify-between lg:justify-end gap-3">
+            {/* Relay 27 Direct Toggle */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onSendEsp32Command(esp32Telemetry.mopRelayOn ? 'MOP_OFF' : 'MOP_ON')}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer ${
+                  esp32Telemetry.mopRelayOn
+                    ? 'bg-[#C6F432] text-[#060B1C] border-[#C6F432]'
+                    : 'bg-[#060B1C] text-white border-[#2F86FF]/40 hover:border-[#C6F432]'
+                }`}
+              >
+                <Power className="w-3.5 h-3.5" />
+                <span>{esp32Telemetry.mopRelayOn ? 'Mop Relay OFF' : 'Mop Relay ON'}</span>
+              </button>
+            </div>
+
+            {/* Bluetooth Drive D-Pad */}
+            <div className="flex items-center gap-1.5 bg-[#060B1C] p-1.5 rounded-xl border border-[#2F86FF]/25">
+              <button
+                type="button"
+                onClick={() => onSendEsp32Command('LEFT')}
+                title="Turn Left (BLE)"
+                className="p-2 rounded-lg bg-[#101C40] hover:bg-[#2F86FF] text-white transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onSendEsp32Command('FWD')}
+                title="Forward (BLE)"
+                className="p-2 rounded-lg bg-[#101C40] hover:bg-[#2F86FF] text-white transition-colors cursor-pointer"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onSendEsp32Command('STOP')}
+                title="Stop All (BLE)"
+                className="p-2 rounded-lg bg-[#E0525A]/20 hover:bg-[#E0525A] text-[#E0525A] hover:text-white border border-[#E0525A]/40 transition-colors cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onSendEsp32Command('BACK')}
+                title="Backward (BLE)"
+                className="p-2 rounded-lg bg-[#101C40] hover:bg-[#2F86FF] text-white transition-colors cursor-pointer"
+              >
+                <ArrowDown className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onSendEsp32Command('RIGHT')}
+                title="Turn Right (BLE)"
+                className="p-2 rounded-lg bg-[#101C40] hover:bg-[#2F86FF] text-white transition-colors cursor-pointer"
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Status + Action Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Live Wet Floor Trigger State */}
@@ -507,6 +627,9 @@ export const AgaroVacuumCard: React.FC<AgaroVacuumCardProps> = ({
                 <strong className="text-[#C6F432]">Bluetooth BLE</strong>, <strong className="text-[#C6F432]">ESP32 USB Serial</strong>, and <strong className="text-[#C6F432]">Arduino TX Relay</strong> work 100% natively on live HTTPS custom domains!
               </li>
               <li>
+                <strong className="text-white">Your Exact DIY Roomba Sketch Ready:</strong> Includes your L298N motor pins (<code className="font-mono text-[#C6F432]">26, 25, 33, 32</code>), Ultrasonic (<code className="font-mono text-[#C6F432]">TRIG 5 / ECHO 18</code>), active-LOW Mop Relay (<code className="font-mono text-[#C6F432]">27</code>), emergency reverse, and corner escape rotation + <strong className="text-[#C6F432]">Bluetooth BLE</strong>.
+              </li>
+              <li>
                 Flash the sketch below to your <strong className="text-white">ESP32 Dev Module</strong>, then click <strong className="text-white">Pair ESP32 BLE</strong> above and select <code className="font-mono text-[#C6F432]">ALAYA-MOP-ESP32</code>.
               </li>
             </ol>
@@ -514,7 +637,7 @@ export const AgaroVacuumCard: React.FC<AgaroVacuumCardProps> = ({
             <div className="rounded-lg bg-[#060B1C] border border-white/10 overflow-hidden">
               <div className="flex items-center justify-between px-3 py-2 border-b border-white/10">
                 <span className="text-[11px] font-mono text-[#C6F432]">
-                  ALAYA_ESP32_Mop.ino (BLE + USB Serial, Auto-Stop Timer)
+                  ALAYA_Roomba_ESP32_BLE.ino (Pins 26/25/33/32 · Trig 5 / Echo 18 · Relay 27)
                 </span>
                 <button
                   type="button"

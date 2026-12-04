@@ -11,7 +11,7 @@ import { ScoreBreakdown } from '../components/ScoreBreakdown';
 import { CommandPanel } from '../components/CommandPanel';
 import { EventLogPanel } from '../components/EventLogPanel';
 import { isWebSerialSupported } from '../services/serialManager';
-import { Esp32Transport } from '../services/esp32MopManager';
+import { Esp32Transport, Esp32TelemetryState } from '../services/esp32MopManager';
 import { Usb, Power, AlertTriangle, Play, Sparkles, CheckCircle2, MessageSquare, Clock, MapPin, Check, PlusCircle } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -45,6 +45,8 @@ interface DashboardPageProps {
   onChangeEsp32WifiUrl: (url: string) => void;
   esp32BleName: string | null;
   esp32SerialConnected: boolean;
+  esp32Telemetry: Esp32TelemetryState;
+  onSendEsp32Command: (cmd: string) => void;
   onConnectEsp32Ble: () => void;
   onDisconnectEsp32Ble: () => void;
   onConnectEsp32Serial: () => void;
@@ -83,6 +85,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onChangeEsp32WifiUrl,
   esp32BleName,
   esp32SerialConnected,
+  esp32Telemetry,
+  onSendEsp32Command,
   onConnectEsp32Ble,
   onDisconnectEsp32Ble,
   onConnectEsp32Serial,
@@ -266,6 +270,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         onChangeEsp32WifiUrl={onChangeEsp32WifiUrl}
         esp32BleName={esp32BleName}
         esp32SerialConnected={esp32SerialConnected}
+        esp32Telemetry={esp32Telemetry}
+        onSendEsp32Command={onSendEsp32Command}
         onConnectEsp32Ble={onConnectEsp32Ble}
         onDisconnectEsp32Ble={onDisconnectEsp32Ble}
         onConnectEsp32Serial={onConnectEsp32Serial}

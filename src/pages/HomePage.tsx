@@ -22,14 +22,13 @@ import {
 import { useLanguage } from '../i18n/LanguageContext';
 
 // Import bundled assets for Vite
-import heroDevicePhoto from '../assets/images/alaya_arduino_box_prototype_1793812969113.jpg';
 import whereNextPhoto from '../assets/images/where_alaya_goes_next_infographic_1793812990186.jpg';
 
 // =====================================================================
 // 📸 CHANGE HOME PAGE PHOTOS HERE (CODE MEIN YAHAAN SE CHANGE KAREIN):
 // =====================================================================
-// 1. Hero Device Photo (1st Image on Main Page - Arduino Prototype Box):
-export const HERO_DEVICE_PHOTO = heroDevicePhoto || '/hero_prototype.jpg';
+// 1. Hero Wall-Mounted Mockup Scene (1st Showcase on Main Page):
+export const HERO_WALL_MOCKUP_HTML = '/assets/aistudio/alaya_scene6_afcd943e.html';
 
 // 2. Where ALAYA Goes Next Infographic (2nd Image Down Below):
 export const ROADMAP_INFOGRAPHIC_PHOTO = whereNextPhoto || '/where_alaya_goes_next.jpg';
@@ -112,60 +111,43 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
           </div>
 
-          {/* Right Column: 1st Image Showcase (ALAYA Arduino Prototype Box) */}
+          {/* Right Column: 1st Showcase (ALAYA Marble Wall Hardware Mockup) */}
           <div className="lg:col-span-5 animate-open-card">
             <div className="relative group">
               {/* Outer decorative glow */}
               <div className="absolute -inset-1 rounded-2xl bg-gradient-to-r from-[#2F86FF]/30 to-[#C6F432]/30 opacity-70 blur-xl group-hover:opacity-100 transition duration-500" />
 
-              {/* Main Photo Card */}
-              <div className="relative alaya-card p-3 overflow-hidden shadow-2xl">
-                <div className="relative rounded-xl overflow-hidden aspect-[4/3] bg-[#0A1433]">
-                  <img
-                    src={HERO_DEVICE_PHOTO}
-                    onError={(e) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src = '/hero_prototype.jpg';
-                    }}
-                    alt="ALAYA Physical Hardware Prototype Box with Arduino Uno, MQ-135 Gas Sensor, LCD reading CUS: 45 AMBER, LEDs, and PIR Dome Sensor"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover object-center transform group-hover:scale-105 transition-transform duration-700"
+              {/* Main Hardware Mockup Card */}
+              <div className="relative alaya-card p-3 overflow-hidden shadow-2xl space-y-3">
+                <div className="relative rounded-xl overflow-hidden aspect-[4/3] bg-[#ece8e2]">
+                  <iframe
+                    src={HERO_WALL_MOCKUP_HTML}
+                    title="ALAYA - marble wall mockup"
+                    className="w-full h-full border-0 block"
+                    loading="eager"
                   />
+                </div>
 
-                  {/* Dark subtle gradient scrim at bottom for text contrast */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#0A1433] via-transparent to-transparent opacity-85" />
-
-                  {/* Top Badges */}
-                  <div className="absolute top-3 inset-x-3 flex items-center justify-between pointer-events-none">
-                    <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#101C40]/90 backdrop-blur-md border border-[#2F86FF]/40 text-[11px] font-mono text-[#C6F432]">
+                {/* Unobstructed Caption Bar below the Wall Mockup */}
+                <div className="p-3 rounded-lg bg-[#101C40]/95 border border-[#2F86FF]/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                    <div className="flex items-center gap-1.5 text-[#C6F432] font-semibold">
                       <span className="w-2 h-2 rounded-full bg-[#C6F432] animate-pulse" />
-                      <span>Physical Working Prototype</span>
+                      <span>ALAYA Wall-Mounted Unit</span>
                     </div>
-
-                    <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#101C40]/90 backdrop-blur-md border border-[#2F86FF]/40 text-[11px] font-mono text-white">
+                    <div className="flex items-center gap-1 text-white/90 text-[11px]">
                       <EyeOff className="w-3 h-3 text-[#2F86FF]" />
-                      <span>0 Cameras</span>
+                      <span>0 Cameras · 100% Privacy</span>
                     </div>
                   </div>
-
-                  {/* Photo Caption / Callouts */}
-                  <div className="absolute bottom-3 inset-x-3 p-3 rounded-lg bg-[#101C40]/95 backdrop-blur-md border border-[#2F86FF]/30">
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="text-white font-bold">ALAYA Arduino Box Hardware</span>
-                      <span className="text-[#F5B301] font-bold">LCD: CUS: 45 | AMBER</span>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] font-mono text-[#9AA3B5]">
-                      <span className="text-white">Arduino Uno</span>
-                      <span>·</span>
-                      <span className="text-[#2F86FF]">MQ-135 Air Sensor</span>
-                      <span>·</span>
-                      <span className="text-[#3BB54A]">Green</span>
-                      <span className="text-[#F5B301]">Amber</span>
-                      <span className="text-[#E0525A]">Red LEDs</span>
-                      <span>·</span>
-                      <span className="text-[#C6F432]">PIR Dome</span>
-                    </div>
-
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] font-mono text-[#9AA3B5]">
+                    <span className="text-white">Arduino + ESP32</span>
+                    <span>·</span>
+                    <span className="text-[#2F86FF]">MQ-137 Air Sensor</span>
+                    <span>·</span>
+                    <span className="text-[#C6F432]">Floor Water Sensor</span>
+                    <span>·</span>
+                    <span className="text-[#3BB54A]">Live CUS Score</span>
                   </div>
                 </div>
               </div>

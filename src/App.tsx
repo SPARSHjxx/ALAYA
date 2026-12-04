@@ -6,7 +6,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { AlayaTelemetry, ConnectionStatus, EventLogEntry, TelemetryHistoryPoint, ActiveReportItem, VacuumIntegrationState, VacuumDispatchRecord } from './types';
 import { serialManager, INITIAL_TELEMETRY, isWebSerialSupported } from './services/serialManager';
-import { esp32MopManager, Esp32Transport } from './services/esp32MopManager';
+import {
+  esp32MopManager,
+  Esp32Transport,
+  Esp32TelemetryState,
+  INITIAL_ESP32_TELEMETRY,
+} from './services/esp32MopManager';
 import { BackgroundVideo } from './components/BackgroundVideo';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -88,6 +93,7 @@ function AppContent() {
   });
   const [esp32BleName, setEsp32BleName] = useState<string | null>(null);
   const [esp32SerialConnected, setEsp32SerialConnected] = useState<boolean>(false);
+  const [esp32Telemetry, setEsp32Telemetry] = useState<Esp32TelemetryState>(INITIAL_ESP32_TELEMETRY);
   const [serialBaudRate, setSerialBaudRate] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('alaya_serial_baud'));
@@ -319,8 +325,64 @@ function AppContent() {
   const handleDisconnectEsp32Ble = useCallback(() => {
     esp32MopManager.disconnectBle();
     setEsp32BleName(null);
+    setEsp32Telemetry(INITIAL_ESP32_TELEMETRY);
     showToast('ESP32 BLE disconnected');
   }, [showToast]);
+
+  useEffect(() => {
+    esp32MopManager.setCallbacks(
+      (nextState, rawLine) => {
+        setEsp32Telemetry(nextState);
+        if (
+          /DANGER|Obstacle|Clear path|MOPPING STARTED|STOPPED \/ DOCKED|MOP RELAY/i.test(rawLine)
+        ) {
+          serialManager.logEvent(`ROOMBA BLE: ${rawLine}`, 'system');
+        }
+      },
+      () => {
+        setEsp32BleName(null);
+        setEsp32Telemetry(INITIAL_ESP32_TELEMETRY);
+        showToast('ESP32 Bluetooth disconnected');
+        serialManager.logEvent('EVENT: ESP32 Bluetooth disconnected', 'system');
+      }
+    );
+  }, [showToast]);
+
+  const handleSendEsp32RawCommand = useCallback(
+    async (cmd: string) => {
+      try {
+        const msg = await esp32MopManager.sendCommand(
+          esp32Transport,
+          cmd,
+          esp32WifiUrl,
+          (c) => serialManager.sendCommand(c)
+        );
+        setVacuumState((prev) => ({
+          ...prev,
+          lastError: null,
+          autoDockRemainingSec:
+            cmd === 'STOP' || cmd === 'MOP_STOP' || cmd === 'MOP_DOCK'
+              ? 0
+              : prev.autoDockRemainingSec,
+          vacuumState:
+            cmd === 'STOP' || cmd === 'MOP_STOP' || cmd === 'MOP_DOCK'
+              ? 'docked'
+              : prev.vacuumState,
+        }));
+        if (cmd === 'MOP_ON') {
+          setEsp32Telemetry((prev) => ({ ...prev, mopRelayOn: true }));
+        } else if (cmd === 'MOP_OFF' || cmd === 'STOP' || cmd === 'MOP_STOP' || cmd === 'MOP_DOCK') {
+          setEsp32Telemetry((prev) => ({ ...prev, mopRelayOn: false }));
+        }
+        serialManager.logEvent(`EVENT: ${msg}`, 'system');
+      } catch (err: any) {
+        const errMsg = err?.message || `Failed to send ${cmd} to ESP32`;
+        setVacuumState((prev) => ({ ...prev, lastError: errMsg }));
+        showToast(errMsg);
+      }
+    },
+    [esp32Transport, esp32WifiUrl, showToast]
+  );
 
   const handleConnectEsp32Serial = useCallback(async () => {
     try {
@@ -821,6 +883,8 @@ function AppContent() {
             onChangeEsp32WifiUrl={handleChangeEsp32WifiUrl}
             esp32BleName={esp32BleName}
             esp32SerialConnected={esp32SerialConnected}
+            esp32Telemetry={esp32Telemetry}
+            onSendEsp32Command={handleSendEsp32RawCommand}
             onConnectEsp32Ble={handleConnectEsp32Ble}
             onDisconnectEsp32Ble={handleDisconnectEsp32Ble}
             onConnectEsp32Serial={handleConnectEsp32Serial}
