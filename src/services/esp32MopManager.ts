@@ -1,13 +1,23 @@
-// Free, zero-subscription controller for DIY ESP32 Roomba Mop Robots
-// Works on any HTTPS domain (GitHub Pages, Vercel Free, Netlify) via Web Bluetooth (BLE),
-// Web Serial (USB), Arduino Serial Relay, or Local Wi-Fi HTTP.
+// Real Web Bluetooth (BLE) & Serial controller for ALAYA ESP32 Smart Cleaning Robot
+// Nordic UART Service (NUS) | Device Name: ALAYA-MOP-ESP32
+// Requires HTTPS or localhost in Chromium-based browsers (Chrome / Edge / Android Chrome)
 
 export type Esp32Transport = 'ble' | 'serial' | 'wifi' | 'arduino_relay';
+
+export type Esp32RobotState =
+  | 'STANDBY'
+  | 'AUTO_MOP'
+  | 'SCANNING'
+  | 'REVERSING'
+  | 'STOPPED'
+  | 'ERROR'
+  | 'COMPLETED';
 
 export interface Esp32TelemetryState {
   distanceCm: number | null;
   mopRelayOn: boolean;
-  robotState: string;
+  robotState: Esp32RobotState | string;
+  remainingTimeSec: number | null;
   lastLine: string | null;
   updatedAt: number | null;
 }
@@ -16,94 +26,148 @@ export const INITIAL_ESP32_TELEMETRY: Esp32TelemetryState = {
   distanceCm: null,
   mopRelayOn: false,
   robotState: 'STANDBY',
+  remainingTimeSec: 0,
   lastLine: null,
   updatedAt: null,
 };
 
-const NUS_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-const NUS_RX_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
-const NUS_TX_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+export const ESP32_DEVICE_NAME = 'ALAYA-MOP-ESP32';
+export const NUS_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+export const NUS_RX_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+export const NUS_TX_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 
 export const isWebBluetoothSupported = (): boolean =>
-  typeof navigator !== 'undefined' && 'bluetooth' in (navigator as any);
+  typeof navigator !== 'undefined' && 'bluetooth' in (navigator as unknown as Record<string, unknown>);
+
+export const isSecureBleContext = (): boolean =>
+  typeof window !== 'undefined' && Boolean(window.isSecureContext);
 
 export const isWebSerialSupportedEsp32 = (): boolean =>
-  typeof navigator !== 'undefined' && 'serial' in (navigator as any);
+  typeof navigator !== 'undefined' && 'serial' in (navigator as unknown as Record<string, unknown>);
 
-export const ESP32_SAMPLE_SKETCH = `// ==========================================
-// ALAYA DIY ROOMBA - ESP32 (Bluetooth BLE + USB Serial)
-// Your Exact Pins: IN1=26, IN2=25, IN3=33, IN4=32
-// Ultrasonic: TRIG=5, ECHO=18 | Mop Relay (Active-LOW): 27
-// BLE Device Name: ALAYA-MOP-ESP32
-// ==========================================
+export const ESP32_SAMPLE_SKETCH = `// ============================================================================
+// ALAYA - ESP32 Smart Cleaning Robot (Autonomous Non-Blocking Firmware)
+// Board: ESP32 Dev Module | BLE Device Name: ALAYA-MOP-ESP32
+// Pins:
+//   Motors (L298N): IN1=26 (R-Back), IN2=25 (L-Fwd), IN3=33 (L-Back), IN4=32 (R-Fwd)
+//   Ultrasonic (HC-SR04): TRIG=5, ECHO=18 (fixed forward-facing, no servo)
+//   Mop Relay (Active-LOW): GPIO 27 (HIGH = OFF, LOW = ON)
+// Protocol:
+//   Commands: MOP_START:120 | MOP_STOP | MOP_STATUS
+//   Telemetry: DIST:<cm>|MOP:<0/1>|STATE:<STATE>|TIME:<sec>
+// ============================================================================
 
+#include <Arduino.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLE2902.h>
 
-// Motor driver pins
-const int IN1 = 26; // Right Backward
-const int IN2 = 25; // Left Forward
-const int IN3 = 33; // Left Backward
-const int IN4 = 32; // Right Forward
+// -------------------- HARDWARE PIN DEFINITIONS --------------------
+const int IN1 = 26; // Right motor backward
+const int IN2 = 25; // Left motor forward
+const int IN3 = 33; // Left motor backward
+const int IN4 = 32; // Right motor forward
 
-// Ultrasonic sensor
 const int TRIG_PIN = 5;
 const int ECHO_PIN = 18;
 
-// Mop relay (Active-LOW: LOW = ON, HIGH = OFF)
+// Active-LOW Relay: HIGH = OFF (safe idle), LOW = ON (mop pump/motor active)
 const int MOP_RELAY = 27;
 
-// Distance thresholds (cm)
-const int DANGER_DISTANCE = 10;
-const int OBSTACLE_DISTANCE = 25;
-const int CLEAR_DISTANCE = 35;
+// -------------------- BLE NORDIC UART UUIDs -----------------------
+#define DEVICE_NAME   "ALAYA-MOP-ESP32"
+#define SERVICE_UUID  "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+#define RX_CHAR_UUID  "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
+#define TX_CHAR_UUID  "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 
-// Timings
-const int REVERSE_TIME = 700;
-const int ESCAPE_REVERSE_TIME = 1000;
-const unsigned long ROTATION_TIMEOUT = 5000;
+// -------------------- TUNING & THRESHOLDS -------------------------
+const int DIST_DANGER_CM    = 10;   // < 10 cm: Danger zone -> reverse immediately
+const int DIST_OBSTACLE_CM  = 25;   // 10..25 cm: Obstacle detected -> stop & scan
+const int DIST_CAUTION_CM   = 35;   // 25..35 cm: Caution zone; > 35 cm = Clear path
+const int DIST_MIN_VALID_CM = 2;
+const int DIST_MAX_VALID_CM = 350;
 
-// Nordic UART BLE UUIDs (matches ALAYA Dashboard)
-#define SERVICE_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
-#define RX_CHAR_UUID "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
-#define TX_CHAR_UUID "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
+const unsigned long PING_INTERVAL_MS     = 60;    // Prevents HC-SR04 acoustic ringing
+const unsigned long PULSE_TIMEOUT_US     = 25000; // ~4.2m max echo wait
+const unsigned long TELEMETRY_INTERVAL_MS = 250;
+
+const unsigned long REVERSE_TIME_MS      = 650;
+const unsigned long SETTLE_TIME_MS       = 180;
+const unsigned long SCAN_ROTATE_STEP_MS  = 260;   // ~45 deg open-loop chassis turn step
+const int SCAN_SECTORS                   = 8;
+const int MAX_ESCAPE_RETRIES             = 3;
+const int MAX_SENSOR_FAILURES            = 10;
+const unsigned long DEFAULT_DURATION_SEC = 120;
+
+// -------------------- STATE MACHINE DEFINITIONS -------------------
+enum RobotState {
+  STATE_STANDBY = 0,
+  STATE_AUTO_MOP,
+  STATE_REVERSING,
+  STATE_SCANNING,
+  STATE_STOPPED,
+  STATE_ERROR,
+  STATE_COMPLETED
+};
+
+enum ReverseReason {
+  REV_AFTER_DANGER = 0,
+  REV_ESCAPE_TRAP
+};
+
+enum ScanPhase {
+  SCAN_ROTATE = 0,
+  SCAN_SETTLE,
+  SCAN_SAMPLE,
+  SCAN_ALIGN_ROTATE,
+  SCAN_ALIGN_SETTLE,
+  SCAN_VERIFY_FWD
+};
+
+// -------------------- THREAD-SAFE BLE QUEUE -----------------------
+portMUX_TYPE cmdMux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool stopRequested = false;
+volatile bool statusRequested = false;
+volatile bool startRequested = false;
+volatile unsigned long requestedDurationSec = DEFAULT_DURATION_SEC;
+volatile bool bleDisconnectSafetyStop = false;
+volatile bool bleAdvertisingNeedsRestart = false;
 
 BLECharacteristic *pTxChar = nullptr;
 bool bleConnected = false;
 
-bool autoMode = false;
-bool manualMode = false;
-bool manualForward = false;
-bool mopOn = false;
-unsigned long autoStopAtMs = 0;
+// -------------------- RUNTIME STATE VARIABLES ---------------------
+RobotState currentState = STATE_STANDBY;
+ReverseReason reverseReason = REV_AFTER_DANGER;
+ScanPhase scanPhase = SCAN_ROTATE;
+
+bool mopRelayActive = false;
+unsigned long cleanEndMs = 0;
+unsigned long remainingSec = 0;
+
+unsigned long stateStartedMs = 0;
+unsigned long scanPhaseStartedMs = 0;
+unsigned long lastPingMs = 0;
 unsigned long lastTelemetryMs = 0;
-int lastValidDistance = 999;
 
-String pendingCmd = "";
-volatile bool hasPendingCmd = false;
+int lastDistanceCm = -1;
+int lastValidDistanceCm = -1;
+int consecutiveInvalidPings = 0;
+int closeCautionCount = 0;
 
-void handleCmd(String cmd);
+int scanStepIndex = 0;
+int scanSamples[3] = {-1, -1, -1};
+int scanSampleCount = 0;
+int sectorClearance[SCAN_SECTORS];
+int bestSectorIndex = 0;
+int alignStepsRemaining = 0;
+bool scanTurnLeft = false;
+int escapeRetryCount = 0;
 
-void sendStatus(const String &msg) {
-  Serial.println(msg);
-  if (bleConnected && pTxChar != nullptr) {
-    String line = msg + "\\n";
-    pTxChar->setValue((uint8_t*)line.c_str(), line.length());
-    pTxChar->notify();
-  }
-}
+String usbLineBuffer = "";
 
-void setMopRelay(bool on) {
-  mopOn = on;
-  digitalWrite(MOP_RELAY, on ? LOW : HIGH);
-}
-
-// ==========================================
-// MOTOR FUNCTIONS
-// ==========================================
-
+// -------------------- SAFE HARDWARE DRIVERS -----------------------
 void stopMotors() {
   digitalWrite(IN1, LOW);
   digitalWrite(IN2, LOW);
@@ -111,357 +175,638 @@ void stopMotors() {
   digitalWrite(IN4, LOW);
 }
 
-void forward() {
+void moveForward() {
   digitalWrite(IN1, LOW);
-  digitalWrite(IN4, HIGH);
   digitalWrite(IN3, LOW);
+  digitalWrite(IN2, HIGH);
+  digitalWrite(IN4, HIGH);
+}
+
+void moveBackward() {
+  digitalWrite(IN2, LOW);
+  digitalWrite(IN4, LOW);
+  digitalWrite(IN1, HIGH);
+  digitalWrite(IN3, HIGH);
+}
+
+void rotateRight() {
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+  digitalWrite(IN1, HIGH);
   digitalWrite(IN2, HIGH);
 }
 
-void backward() {
-  digitalWrite(IN1, HIGH);
-  digitalWrite(IN4, LOW);
-  digitalWrite(IN3, HIGH);
-  digitalWrite(IN2, LOW);
-}
-
-// Rotate clockwise
-void turnRight() {
-  digitalWrite(IN1, HIGH);
-  digitalWrite(IN4, LOW);
-  digitalWrite(IN3, LOW);
-  digitalWrite(IN2, HIGH);
-}
-
-// Rotate counterclockwise
-void turnLeft() {
+void rotateLeft() {
   digitalWrite(IN1, LOW);
-  digitalWrite(IN4, HIGH);
-  digitalWrite(IN3, HIGH);
   digitalWrite(IN2, LOW);
+  digitalWrite(IN3, HIGH);
+  digitalWrite(IN4, HIGH);
 }
 
-void activeBrake() {
-  backward();
-  delay(60);
+void setMopRelay(bool on) {
+  mopRelayActive = on;
+  digitalWrite(MOP_RELAY, on ? LOW : HIGH); // Active-LOW: HIGH=OFF, LOW=ON
+}
+
+const char* stateToString(RobotState st) {
+  switch (st) {
+    case STATE_STANDBY:   return "STANDBY";
+    case STATE_AUTO_MOP:  return "AUTO_MOP";
+    case STATE_REVERSING: return "REVERSING";
+    case STATE_SCANNING:  return "SCANNING";
+    case STATE_STOPPED:   return "STOPPED";
+    case STATE_ERROR:     return "ERROR";
+    case STATE_COMPLETED: return "COMPLETED";
+    default:              return "ERROR";
+  }
+}
+
+void emitTelemetryNow() {
+  unsigned long secLeft = 0;
+  if (currentState == STATE_AUTO_MOP || currentState == STATE_REVERSING || currentState == STATE_SCANNING) {
+    long diff = (long)(cleanEndMs - millis());
+    secLeft = (diff > 0) ? (unsigned long)((diff + 999L) / 1000L) : 0;
+  }
+  remainingSec = secLeft;
+
+  String frame = "DIST:" + String(lastDistanceCm) +
+                 "|MOP:" + String(mopRelayActive ? 1 : 0) +
+                 "|STATE:" + String(stateToString(currentState)) +
+                 "|TIME:" + String(secLeft);
+
+  Serial.println(frame);
+  if (bleConnected && pTxChar != nullptr) {
+    String line = frame + "\\n";
+    pTxChar->setValue((uint8_t*)line.c_str(), line.length());
+    pTxChar->notify();
+  }
+}
+
+// -------------------- PRIORITY STOP / HALT ------------------------
+void executeEmergencyStop(RobotState targetState) {
   stopMotors();
+  setMopRelay(false);
+  cleanEndMs = 0;
+  remainingSec = 0;
+  escapeRetryCount = 0;
+  closeCautionCount = 0;
+  currentState = targetState;
+  emitTelemetryNow();
 }
 
-// ==========================================
-// ULTRASONIC SENSOR (Standard Clean HC-SR04 Timing)
-// ==========================================
+// -------------------- ULTRASONIC MEASUREMENT ----------------------
+// Returns:
+//   2..350 : measured distance in cm (timeouts after rising edge = 350 cm open clear space)
+//   -1     : <2 cm blind zone / acoustic spike
+//   -2     : ECHO failed to rise or stuck HIGH (disconnected / faulty sensor)
+int readRawUltrasonicCm() {
+  if (digitalRead(ECHO_PIN) == HIGH) {
+    delayMicroseconds(500);
+    if (digitalRead(ECHO_PIN) == HIGH) {
+      return -2;
+    }
+  }
 
-int rawPingCm() {
   digitalWrite(TRIG_PIN, LOW);
-  delayMicroseconds(3);
-
+  delayMicroseconds(2);
   digitalWrite(TRIG_PIN, HIGH);
   delayMicroseconds(10);
   digitalWrite(TRIG_PIN, LOW);
 
-  long duration = pulseIn(ECHO_PIN, HIGH, 28000);
-  if (duration == 0) {
-    return 0;
-  }
-  return (int)(duration * 0.0343 / 2.0);
-}
-
-int getDistance() {
-  int d = rawPingCm();
-
-  // If sensor suddenly reads 0 right after seeing a close wall (<= 30cm), confirm once after 45ms
-  if (d == 0 && lastValidDistance > 0 && lastValidDistance <= 30) {
-    delay(45);
-    int d2 = rawPingCm();
-    if (d2 == 0) {
-      // <2cm blind zone against wall -> report 3cm so robot reverses!
-      return 3;
+  unsigned long waitRiseStart = micros();
+  while (digitalRead(ECHO_PIN) == LOW) {
+    if (micros() - waitRiseStart > 3500UL) {
+      return -2; // No ECHO pulse started -> disconnected or dead sensor
     }
-    d = d2;
   }
 
-  if (d > 0 && d < 400) {
-    lastValidDistance = d;
+  unsigned long echoStart = micros();
+  while (digitalRead(ECHO_PIN) == HIGH) {
+    if (micros() - echoStart >= PULSE_TIMEOUT_US) {
+      return DIST_MAX_VALID_CM; // Sensor fired cleanly; no obstacle within 350 cm
+    }
   }
-  return d;
+
+  unsigned long duration = micros() - echoStart;
+  int cm = (int)((duration * 0.0343f) / 2.0f);
+  if (cm < DIST_MIN_VALID_CM) {
+    return -1;
+  }
+  if (cm > DIST_MAX_VALID_CM) {
+    return DIST_MAX_VALID_CM;
+  }
+  return cm;
 }
 
-// ==========================================
-// INTERRUPTIBLE WAIT (keeps BLE Stop instant)
-// ==========================================
+bool pollUltrasonicIfDue() {
+  unsigned long now = millis();
+  if (now - lastPingMs < PING_INTERVAL_MS) {
+    return false;
+  }
+  lastPingMs = now;
 
-bool checkIncomingAndShouldAbort() {
-  if (hasPendingCmd) {
-    String c = pendingCmd;
-    pendingCmd = "";
-    hasPendingCmd = false;
-    handleCmd(c);
+  int reading = readRawUltrasonicCm();
+  if (reading >= DIST_MIN_VALID_CM) {
+    lastDistanceCm = reading;
+    lastValidDistanceCm = reading;
+    consecutiveInvalidPings = 0;
+  } else if (reading == -1) {
+    // Sub-2cm blind zone or spike while near a close wall
+    if (lastValidDistanceCm > 0 && lastValidDistanceCm <= 15) {
+      lastDistanceCm = 3; // Safe blind-zone danger clamp -> immediate reverse
+    }
+    consecutiveInvalidPings = 0;
+  } else {
+    // -2: ECHO missing or stuck HIGH
+    consecutiveInvalidPings++;
+    lastDistanceCm = -1;
   }
-  if (Serial.available()) {
-    handleCmd(Serial.readStringUntil('\\n'));
-  }
-  return !autoMode;
+  return true;
 }
 
-bool waitAbortable(unsigned long ms) {
-  unsigned long start = millis();
-  while (millis() - start < ms) {
-    if (checkIncomingAndShouldAbort()) return true;
-    delay(20);
-  }
-  return false;
+int median3(int a, int b, int c) {
+  if (a > b) { int t = a; a = b; b = t; }
+  if (b > c) { int t = b; b = c; c = t; }
+  if (a > b) { int t = a; a = b; b = t; }
+  return b;
 }
 
-// ==========================================
-// REVERSE RECOVERY & PATH FINDING
-// ==========================================
-
-void emergencyReverse() {
-  activeBrake();
-  if (waitAbortable(120)) return;
-
-  backward();
-  if (waitAbortable(REVERSE_TIME)) return;
-
+// -------------------- SCANNING HELPER -----------------------------
+void startScanCycle(bool invertDirection) {
   stopMotors();
-  waitAbortable(150);
+  currentState = STATE_SCANNING;
+  scanPhase = SCAN_SETTLE;
+  scanStepIndex = 0;
+  scanSampleCount = 0;
+  closeCautionCount = 0;
+  scanTurnLeft = invertDirection ? !scanTurnLeft : false;
+  for (int i = 0; i < SCAN_SECTORS; i++) {
+    sectorClearance[i] = -1;
+  }
+  scanPhaseStartedMs = millis();
+  emitTelemetryNow();
 }
 
-void findClearPath() {
-  unsigned long rotationStart = millis();
-  turnRight();
-
-  while (autoMode) {
-    if (checkIncomingAndShouldAbort()) return;
-
-    int distance = getDistance();
-    sendStatus("DIST:" + String(distance) + "|MOP:" + String(mopOn ? 1 : 0) + "|STATE:SEARCHING");
-
-    if (distance > CLEAR_DISTANCE) {
-      stopMotors();
-      if (waitAbortable(150)) return;
-      sendStatus("Clear path found!");
-      return;
-    }
-
-    if (millis() - rotationStart >= ROTATION_TIMEOUT) {
-      sendStatus("Rotation timeout! Escaping...");
-      stopMotors();
-      if (waitAbortable(200)) return;
-
-      backward();
-      if (waitAbortable(ESCAPE_REVERSE_TIME)) return;
-
-      stopMotors();
-      if (waitAbortable(200)) return;
-
-      turnLeft();
-      rotationStart = millis();
-    }
-
-    if (waitAbortable(50)) return;
-  }
+void startReverseCycle(ReverseReason reason) {
+  stopMotors();
+  reverseReason = reason;
+  currentState = STATE_REVERSING;
+  stateStartedMs = millis();
+  moveBackward();
+  emitTelemetryNow();
 }
 
-// ==========================================
-// COMMAND HANDLER (BLE + USB SERIAL)
-// ==========================================
+bool selectBestCorridor() {
+  int bestIdx = -1;
+  int bestScore = -1;
 
-void handleCmd(String cmd) {
-  cmd.trim();
-  if (cmd.length() == 0) return;
+  for (int i = 0; i < SCAN_SECTORS; i++) {
+    int center = sectorClearance[i];
+    if (center <= DIST_OBSTACLE_CM) {
+      continue; // Center direction too tight to commit
+    }
+    int leftN = sectorClearance[(i + SCAN_SECTORS - 1) % SCAN_SECTORS];
+    int rightN = sectorClearance[(i + 1) % SCAN_SECTORS];
 
-  if (cmd.startsWith("MOP_START")) {
-    int sec = 0;
-    int idx = cmd.indexOf(':');
-    if (idx > 0) sec = cmd.substring(idx + 1).toInt();
+    // Weight center clearance + narrower neighbor clearances for chassis turning width
+    int leftSafe = (leftN > 0) ? min(leftN, 120) : 0;
+    int rightSafe = (rightN > 0) ? min(rightN, 120) : 0;
+    int centerSafe = min(center, 150);
 
-    manualMode = false;
-    manualForward = false;
-    autoMode = true;
-    setMopRelay(true);
-    autoStopAtMs = (sec > 0) ? millis() + (unsigned long)sec * 1000UL : 0;
-    sendStatus("ESP32: MOPPING STARTED");
+    int score = (centerSafe * 2) + min(leftSafe, rightSafe);
+    if (center > DIST_CAUTION_CM && leftN > DIST_OBSTACLE_CM && rightN > DIST_OBSTACLE_CM) {
+      score += 120; // Bonus for wide >35cm clear corridor with safe margins
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
   }
-  else if (cmd == "MOP_DOCK" || cmd == "MOP_STOP" || cmd == "STOP") {
-    autoMode = false;
-    manualMode = false;
-    manualForward = false;
-    autoStopAtMs = 0;
+
+  if (bestIdx < 0) {
+    return false;
+  }
+
+  bestSectorIndex = bestIdx;
+  // Number of 45-deg steps needed from current heading (after finishing full 8-step sweep)
+  int cwSteps = (bestIdx + 1) % SCAN_SECTORS;
+  if (cwSteps <= (SCAN_SECTORS / 2)) {
+    alignStepsRemaining = cwSteps;
+  } else {
+    scanTurnLeft = !scanTurnLeft;
+    alignStepsRemaining = SCAN_SECTORS - cwSteps;
+  }
+  return true;
+}
+
+// -------------------- COMMAND QUEUE PARSER ------------------------
+void enqueueCommandString(String raw) {
+  raw.trim();
+  raw.toUpperCase();
+  if (raw.length() == 0) return;
+
+  portENTER_CRITICAL(&cmdMux);
+  if (raw == "MOP_STOP" || raw == "STOP") {
+    stopRequested = true;
+    startRequested = false;
+  } else if (raw == "MOP_STATUS") {
+    statusRequested = true;
+  } else if (raw.startsWith("MOP_START")) {
+    unsigned long sec = DEFAULT_DURATION_SEC;
+    int colon = raw.indexOf(':');
+    if (colon >= 0) {
+      long parsed = raw.substring(colon + 1).toInt();
+      if (parsed > 0 && parsed <= 1800) {
+        sec = (unsigned long)parsed;
+      }
+    }
+    requestedDurationSec = sec;
+    startRequested = true;
+  }
+  portEXIT_CRITICAL(&cmdMux);
+}
+
+void processPendingCommands() {
+  bool doStop = false;
+  bool doDisconnectStop = false;
+  bool doStatus = false;
+  bool doStart = false;
+  unsigned long durSec = DEFAULT_DURATION_SEC;
+
+  portENTER_CRITICAL(&cmdMux);
+  if (stopRequested) {
+    doStop = true;
+    stopRequested = false;
+    startRequested = false;
+  }
+  if (bleDisconnectSafetyStop) {
+    doDisconnectStop = true;
+    bleDisconnectSafetyStop = false;
+  }
+  if (statusRequested) {
+    doStatus = true;
+    statusRequested = false;
+  }
+  if (startRequested) {
+    doStart = true;
+    durSec = requestedDurationSec;
+    startRequested = false;
+  }
+  portEXIT_CRITICAL(&cmdMux);
+
+  if (doStop || doDisconnectStop) {
+    executeEmergencyStop(STATE_STOPPED);
+    return;
+  }
+
+  if (doStart) {
     stopMotors();
-    setMopRelay(false);
-    sendStatus("ESP32: STOPPED / DOCKED");
-  }
-  else if (cmd == "MOP_ON") {
+    consecutiveInvalidPings = 0;
+    escapeRetryCount = 0;
+    closeCautionCount = 0;
+    lastValidDistanceCm = -1;
+    cleanEndMs = millis() + (durSec * 1000UL);
+    remainingSec = durSec;
     setMopRelay(true);
-    sendStatus("ESP32: MOP RELAY ON");
+
+    // Take an initial distance check before rolling forward
+    int d0 = readRawUltrasonicCm();
+    delay(PING_INTERVAL_MS);
+    int d1 = readRawUltrasonicCm();
+    lastPingMs = millis();
+
+    if (d0 > 0 && d1 > 0) {
+      lastDistanceCm = min(d0, d1);
+      lastValidDistanceCm = lastDistanceCm;
+    } else if (d0 > 0 || d1 > 0) {
+      lastDistanceCm = (d0 > 0) ? d0 : d1;
+      lastValidDistanceCm = lastDistanceCm;
+    } else {
+      lastDistanceCm = -1;
+    }
+
+    if (lastDistanceCm > 0 && lastDistanceCm < DIST_DANGER_CM) {
+      startReverseCycle(REV_AFTER_DANGER);
+    } else if (lastDistanceCm > 0 && lastDistanceCm <= DIST_OBSTACLE_CM) {
+      startScanCycle(false);
+    } else {
+      currentState = STATE_AUTO_MOP;
+      if (lastDistanceCm > DIST_OBSTACLE_CM) {
+        moveForward();
+      } else {
+        stopMotors();
+      }
+      emitTelemetryNow();
+    }
+    return;
   }
-  else if (cmd == "MOP_OFF") {
-    setMopRelay(false);
-    sendStatus("ESP32: MOP RELAY OFF");
-  }
-  else if (cmd == "FWD") {
-    autoMode = false;
-    manualMode = true;
-    manualForward = true;
-    autoStopAtMs = 0;
-    forward();
-    sendStatus("ESP32: MANUAL FWD");
-  }
-  else if (cmd == "BACK") {
-    autoMode = false;
-    manualMode = true;
-    manualForward = false;
-    autoStopAtMs = 0;
-    backward();
-    sendStatus("ESP32: MANUAL BACK");
-  }
-  else if (cmd == "LEFT") {
-    autoMode = false;
-    manualMode = true;
-    manualForward = false;
-    autoStopAtMs = 0;
-    turnLeft();
-    sendStatus("ESP32: MANUAL LEFT");
-  }
-  else if (cmd == "RIGHT") {
-    autoMode = false;
-    manualMode = true;
-    manualForward = false;
-    autoStopAtMs = 0;
-    turnRight();
-    sendStatus("ESP32: MANUAL RIGHT");
+
+  if (doStatus) {
+    emitTelemetryNow();
   }
 }
 
-class ServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer *pServer) {
-    bleConnected = true;
-    Serial.println("BLE Client Connected!");
+void pollUsbSerialCommands() {
+  while (Serial.available() > 0) {
+    char ch = (char)Serial.read();
+    if (ch == '\\n' || ch == '\\r') {
+      if (usbLineBuffer.length() > 0) {
+        enqueueCommandString(usbLineBuffer);
+        usbLineBuffer = "";
+      }
+    } else if (usbLineBuffer.length() < 64) {
+      usbLineBuffer += ch;
+    }
   }
-  void onDisconnect(BLEServer *pServer) {
+}
+
+// -------------------- BLE SERVER CALLBACKS ------------------------
+class ServerCallbacks : public BLEServerCallbacks {
+  void onConnect(BLEServer *pServer) override {
+    bleConnected = true;
+    Serial.println("BLE: Client connected");
+  }
+
+  void onDisconnect(BLEServer *pServer) override {
     bleConnected = false;
-    Serial.println("BLE Disconnected - Restarting Advertising...");
-    delay(100);
-    BLEDevice::startAdvertising();
+    portENTER_CRITICAL(&cmdMux);
+    bleDisconnectSafetyStop = true;
+    bleAdvertisingNeedsRestart = true;
+    portEXIT_CRITICAL(&cmdMux);
+    Serial.println("BLE: Client disconnected -> triggering safe stop");
   }
 };
 
 class CmdCallbacks : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic *pChar) {
+  void onWrite(BLECharacteristic *pChar) override {
     String val = String(pChar->getValue().c_str());
-    val.trim();
-    if (val.length() > 0) {
-      pendingCmd = val;
-      hasPendingCmd = true;
-    }
+    enqueueCommandString(val);
   }
 };
 
-// ==========================================
-// SETUP
-// ==========================================
-
+// -------------------- SETUP (SAFE BOOT FIRST) ---------------------
 void setup() {
-  Serial.begin(115200);
+  // 1. Force all outputs to SAFE IDLE state BEFORE configuring OUTPUT mode
+  digitalWrite(IN1, LOW);
+  digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+  digitalWrite(MOP_RELAY, HIGH); // Active-LOW relay OFF by default
+  digitalWrite(TRIG_PIN, LOW);
 
   pinMode(IN1, OUTPUT);
   pinMode(IN2, OUTPUT);
   pinMode(IN3, OUTPUT);
   pinMode(IN4, OUTPUT);
-
+  pinMode(MOP_RELAY, OUTPUT);
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
 
-  pinMode(MOP_RELAY, OUTPUT);
-
   stopMotors();
-  setMopRelay(false); // Start in standby; ALAYA website or wet trigger turns MOP_RELAY ON
+  setMopRelay(false);
 
-  BLEDevice::init("ALAYA-MOP-ESP32");
-  BLEServer *srv = BLEDevice::createServer();
-  srv->setCallbacks(new ServerCallbacks());
+  Serial.begin(115200);
+  delay(200);
 
-  BLEService *svc = srv->createService(SERVICE_UUID);
+  // 2. Initialize Nordic UART BLE Server
+  BLEDevice::init(DEVICE_NAME);
+  BLEServer *pServer = BLEDevice::createServer();
+  pServer->setCallbacks(new ServerCallbacks());
 
-  BLECharacteristic *rx = svc->createCharacteristic(
+  BLEService *pService = pServer->createService(SERVICE_UUID);
+
+  BLECharacteristic *pRxChar = pService->createCharacteristic(
     RX_CHAR_UUID,
     BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
   );
-  rx->setCallbacks(new CmdCallbacks());
+  pRxChar->setCallbacks(new CmdCallbacks());
 
-  pTxChar = svc->createCharacteristic(
+  pTxChar = pService->createCharacteristic(
     TX_CHAR_UUID,
     BLECharacteristic::PROPERTY_NOTIFY
   );
   pTxChar->addDescriptor(new BLE2902());
 
-  svc->start();
-  BLEAdvertising *adv = BLEDevice::getAdvertising();
-  adv->addServiceUUID(SERVICE_UUID);
-  adv->setScanResponse(true);
+  pService->start();
+
+  BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
+  pAdvertising->addServiceUUID(SERVICE_UUID);
+  pAdvertising->setScanResponse(true);
+  pAdvertising->setMinPreferred(0x06);
   BLEDevice::startAdvertising();
 
-  delay(500);
-  Serial.println("DIY Roomba BLE Ready! Pair ALAYA-MOP-ESP32 from ALAYA Website.");
+  Serial.println("ALAYA-MOP-ESP32 Ready (Safe Standby)");
 }
 
-// ==========================================
-// MAIN LOOP
-// ==========================================
-
+// -------------------- NON-BLOCKING MAIN LOOP ----------------------
 void loop() {
-  checkIncomingAndShouldAbort();
+  // Restart BLE advertising cleanly outside callback context
+  bool restartAdv = false;
+  portENTER_CRITICAL(&cmdMux);
+  if (bleAdvertisingNeedsRestart) {
+    restartAdv = true;
+    bleAdvertisingNeedsRestart = false;
+  }
+  portEXIT_CRITICAL(&cmdMux);
+  if (restartAdv) {
+    delay(40);
+    BLEDevice::startAdvertising();
+  }
 
-  // Auto-stop timer check
-  if (autoMode && autoStopAtMs > 0 && millis() >= autoStopAtMs) {
-    handleCmd("MOP_DOCK");
+  pollUsbSerialCommands();
+  processPendingCommands();
+
+  unsigned long now = millis();
+
+  // Check active 120s cleaning timer
+  if (currentState == STATE_AUTO_MOP || currentState == STATE_REVERSING || currentState == STATE_SCANNING) {
+    if ((long)(now - cleanEndMs) >= 0) {
+      executeEmergencyStop(STATE_COMPLETED);
+      return;
+    }
+  }
+
+  bool gotNewPing = pollUltrasonicIfDue();
+
+  // Fail-safe: repeated sensor fault while active stops robot safely
+  if ((currentState == STATE_AUTO_MOP || currentState == STATE_SCANNING) &&
+      consecutiveInvalidPings >= MAX_SENSOR_FAILURES) {
+    executeEmergencyStop(STATE_ERROR);
     return;
   }
 
-  int distance = getDistance();
-
-  // Stream live distance + mop status to website every 350ms
-  if (millis() - lastTelemetryMs >= 350) {
-    lastTelemetryMs = millis();
-    String st = autoMode ? "AUTO_MOP" : (manualMode ? "MANUAL" : "STANDBY");
-    sendStatus("DIST:" + String(distance) + "|MOP:" + String(mopOn ? 1 : 0) + "|STATE:" + st);
-  }
-
-  // Autonomous Obstacle Avoidance runs when ALAYA starts Auto-Mop
-  if (autoMode) {
-    if (distance > 0 && distance < DANGER_DISTANCE) {
-      sendStatus("DANGER! Reversing...");
-      emergencyReverse();
-      if (autoMode) findClearPath();
-    }
-    else if (distance > 0 && distance <= OBSTACLE_DISTANCE) {
-      sendStatus("Obstacle detected!");
-      activeBrake();
-      if (!waitAbortable(150) && autoMode) {
-        findClearPath();
+  switch (currentState) {
+    case STATE_AUTO_MOP: {
+      if (gotNewPing) {
+        if (lastDistanceCm > 0 && lastDistanceCm < DIST_DANGER_CM) {
+          startReverseCycle(REV_AFTER_DANGER);
+          return;
+        }
+        if (lastDistanceCm > 0 && lastDistanceCm <= DIST_OBSTACLE_CM) {
+          stopMotors();
+          startScanCycle(false);
+          return;
+        }
+        if (lastDistanceCm > 0 && lastDistanceCm <= DIST_CAUTION_CM) {
+          closeCautionCount++;
+          if (closeCautionCount >= 3) {
+            // Persistent caution object directly ahead -> stop & verify / scan
+            stopMotors();
+            startScanCycle(false);
+            return;
+          }
+        } else {
+          closeCautionCount = 0;
+        }
       }
-    }
-    else {
-      forward();
-    }
-  }
-  // Safety Guard during Manual Forward so remote control never crashes into obstacles!
-  else if (manualMode && manualForward) {
-    if (distance > 0 && distance <= OBSTACLE_DISTANCE) {
-      activeBrake();
-      if (distance < DANGER_DISTANCE) {
-        backward();
-        delay(250);
+      if (lastDistanceCm > DIST_OBSTACLE_CM) {
+        moveForward();
+      } else {
         stopMotors();
       }
-      manualForward = false;
-      manualMode = false;
-      sendStatus("Obstacle detected! Manual FWD stopped");
+      break;
+    }
+
+    case STATE_REVERSING: {
+      if (now - stateStartedMs >= REVERSE_TIME_MS) {
+        stopMotors();
+        if (now - stateStartedMs >= REVERSE_TIME_MS + SETTLE_TIME_MS) {
+          startScanCycle(reverseReason == REV_ESCAPE_TRAP);
+        }
+      }
+      break;
+    }
+
+    case STATE_SCANNING: {
+      switch (scanPhase) {
+        case SCAN_SETTLE: {
+          stopMotors();
+          if (now - scanPhaseStartedMs >= SETTLE_TIME_MS) {
+            scanPhase = SCAN_SAMPLE;
+            scanSampleCount = 0;
+            scanPhaseStartedMs = now;
+          }
+          break;
+        }
+
+        case SCAN_SAMPLE: {
+          if (gotNewPing && scanSampleCount < 3) {
+            scanSamples[scanSampleCount++] = lastDistanceCm;
+            if (scanSampleCount >= 3) {
+              // Require >= 2 valid pings per direction for reliability
+              int valid[3];
+              int vCount = 0;
+              for (int k = 0; k < 3; k++) {
+                if (scanSamples[k] > 0) valid[vCount++] = scanSamples[k];
+              }
+              int measured = -1;
+              if (vCount == 3) {
+                measured = median3(valid[0], valid[1], valid[2]);
+              } else if (vCount == 2) {
+                measured = min(valid[0], valid[1]);
+              }
+              sectorClearance[scanStepIndex] = measured;
+              scanStepIndex++;
+
+              if (scanStepIndex >= SCAN_SECTORS) {
+                if (selectBestCorridor()) {
+                  if (alignStepsRemaining == 0) {
+                    scanPhase = SCAN_VERIFY_FWD;
+                    scanPhaseStartedMs = now;
+                  } else {
+                    scanPhase = SCAN_ALIGN_ROTATE;
+                    scanPhaseStartedMs = now;
+                    if (scanTurnLeft) rotateLeft(); else rotateRight();
+                  }
+                } else {
+                  escapeRetryCount++;
+                  if (escapeRetryCount >= MAX_ESCAPE_RETRIES) {
+                    executeEmergencyStop(STATE_ERROR);
+                  } else {
+                    startReverseCycle(REV_ESCAPE_TRAP);
+                  }
+                }
+              } else {
+                scanPhase = SCAN_ROTATE;
+                scanPhaseStartedMs = now;
+                if (scanTurnLeft) rotateLeft(); else rotateRight();
+              }
+            }
+          }
+          break;
+        }
+
+        case SCAN_ROTATE: {
+          if (now - scanPhaseStartedMs >= SCAN_ROTATE_STEP_MS) {
+            stopMotors();
+            scanPhase = SCAN_SETTLE;
+            scanPhaseStartedMs = now;
+          }
+          break;
+        }
+
+        case SCAN_ALIGN_ROTATE: {
+          unsigned long alignDuration = (unsigned long)alignStepsRemaining * SCAN_ROTATE_STEP_MS;
+          if (now - scanPhaseStartedMs >= alignDuration) {
+            stopMotors();
+            scanPhase = SCAN_ALIGN_SETTLE;
+            scanPhaseStartedMs = now;
+          }
+          break;
+        }
+
+        case SCAN_ALIGN_SETTLE: {
+          stopMotors();
+          if (now - scanPhaseStartedMs >= SETTLE_TIME_MS) {
+            scanPhase = SCAN_VERIFY_FWD;
+            scanSampleCount = 0;
+            scanPhaseStartedMs = now;
+          }
+          break;
+        }
+
+        case SCAN_VERIFY_FWD: {
+          if (gotNewPing) {
+            if (lastDistanceCm > DIST_OBSTACLE_CM) {
+              escapeRetryCount = 0;
+              closeCautionCount = 0;
+              currentState = STATE_AUTO_MOP;
+              moveForward();
+              emitTelemetryNow();
+            } else {
+              escapeRetryCount++;
+              if (escapeRetryCount >= MAX_ESCAPE_RETRIES) {
+                executeEmergencyStop(STATE_ERROR);
+              } else {
+                startReverseCycle(REV_ESCAPE_TRAP);
+              }
+            }
+          }
+          break;
+        }
+      }
+      break;
+    }
+
+    case STATE_STANDBY:
+    case STATE_STOPPED:
+    case STATE_ERROR:
+    case STATE_COMPLETED:
+    default: {
+      stopMotors();
+      if (mopRelayActive) {
+        setMopRelay(false);
+      }
+      break;
     }
   }
 
-  delay(50);
+  // Periodic structured telemetry broadcast
+  if (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
+    lastTelemetryMs = now;
+    emitTelemetryNow();
+  }
 }`;
 
 class Esp32MopManager {
@@ -492,7 +837,7 @@ class Esp32MopManager {
   }
 
   public getBleDeviceName(): string | null {
-    return this.bleDevice?.name || null;
+    return this.isBleConnected() ? this.bleDevice?.name || ESP32_DEVICE_NAME : null;
   }
 
   private handleIncomingChunk = (chunk: string) => {
@@ -508,41 +853,32 @@ class Esp32MopManager {
   };
 
   private parseTelemetryLine(line: string) {
-    let nextState: Esp32TelemetryState = {
+    const nextState: Esp32TelemetryState = {
       ...this.state,
       lastLine: line,
       updatedAt: Date.now(),
     };
 
-    // Format: DIST:42|MOP:1|STATE:AUTO_MOP
-    const distMatch = line.match(/DIST\s*:\s*(\d+)/i) || line.match(/Distance\s*:\s*(\d+)/i) || line.match(/Searching\s*:\s*(\d+)/i);
+    // Structured protocol: DIST:45|MOP:1|STATE:AUTO_MOP|TIME:90
+    const distMatch = line.match(/DIST\s*:\s*(-?\d+)/i);
     if (distMatch) {
-      nextState.distanceCm = Number(distMatch[1]);
+      const val = Number(distMatch[1]);
+      nextState.distanceCm = val >= 0 ? val : null;
     }
 
     const mopMatch = line.match(/MOP\s*:\s*([01])/i);
     if (mopMatch) {
       nextState.mopRelayOn = mopMatch[1] === '1';
-    } else if (/MOPPING STARTED|MOP RELAY ON/i.test(line)) {
-      nextState.mopRelayOn = true;
-    } else if (/STOPPED \/ DOCKED|MOP RELAY OFF/i.test(line)) {
-      nextState.mopRelayOn = false;
     }
 
     const stateMatch = line.match(/STATE\s*:\s*([A-Z_]+)/i);
     if (stateMatch) {
       nextState.robotState = stateMatch[1].toUpperCase();
-    } else if (/DANGER/i.test(line)) {
-      nextState.robotState = 'DANGER_REVERSE';
-    } else if (/Obstacle/i.test(line)) {
-      nextState.robotState = 'AVOIDING';
-    } else if (/Clear path/i.test(line)) {
-      nextState.robotState = 'AUTO_MOP';
-    } else if (/STOPPED \/ DOCKED/i.test(line)) {
-      nextState.robotState = 'STANDBY';
-    } else if (/MANUAL\s+(\w+)/i.test(line)) {
-      const dir = line.match(/MANUAL\s+(\w+)/i)?.[1] || 'MANUAL';
-      nextState.robotState = `MANUAL_${dir.toUpperCase()}`;
+    }
+
+    const timeMatch = line.match(/TIME\s*:\s*(\d+)/i);
+    if (timeMatch) {
+      nextState.remainingTimeSec = Number(timeMatch[1]);
     }
 
     this.state = nextState;
@@ -553,7 +889,10 @@ class Esp32MopManager {
     this.bleRxChar = null;
     this.bleTxChar = null;
     this.bleDevice = null;
-    this.state = { ...INITIAL_ESP32_TELEMETRY };
+    this.state = {
+      ...INITIAL_ESP32_TELEMETRY,
+      robotState: 'STOPPED',
+    };
     this.onDisconnectCb?.();
   };
 
@@ -564,13 +903,42 @@ class Esp32MopManager {
     this.handleIncomingChunk(text);
   };
 
-  public async connectBle(): Promise<string> {
-    if (!isWebBluetoothSupported()) {
-      throw new Error('Web Bluetooth requires Chrome or Edge (desktop or Android) on HTTPS/localhost.');
+  private async writeBleCommand(command: string): Promise<void> {
+    if (!this.isBleConnected() || !this.bleRxChar) {
+      throw new Error('ESP32 is not connected over Bluetooth.');
     }
-    const navBle = (navigator as any).bluetooth;
+    const bytes = new TextEncoder().encode(command.trim() + '\n');
+    const writeOp = this.bleWriteQueue.then(async () => {
+      if (!this.isBleConnected() || !this.bleRxChar) {
+        throw new Error('ESP32 Bluetooth disconnected before write.');
+      }
+      const props = this.bleRxChar.properties;
+      if (props?.write && typeof this.bleRxChar.writeValueWithResponse === 'function') {
+        await this.bleRxChar.writeValueWithResponse(bytes);
+      } else if (
+        props?.writeWithoutResponse &&
+        typeof this.bleRxChar.writeValueWithoutResponse === 'function'
+      ) {
+        await this.bleRxChar.writeValueWithoutResponse(bytes);
+      } else {
+        await this.bleRxChar.writeValue(bytes);
+      }
+    });
+    this.bleWriteQueue = writeOp.catch(() => {});
+    await writeOp;
+  }
+
+  public async connectBle(): Promise<string> {
+    if (!isSecureBleContext()) {
+      throw new Error('Web Bluetooth requires a secure HTTPS or localhost origin.');
+    }
+    if (!isWebBluetoothSupported()) {
+      throw new Error('Web Bluetooth requires Google Chrome or Microsoft Edge.');
+    }
+
+    const navBle = (navigator as unknown as { bluetooth: any }).bluetooth;
     const device = await navBle.requestDevice({
-      filters: [{ services: [NUS_SERVICE_UUID] }, { namePrefix: 'ALAYA' }],
+      filters: [{ name: ESP32_DEVICE_NAME, services: [NUS_SERVICE_UUID] }],
       optionalServices: [NUS_SERVICE_UUID],
     });
 
@@ -579,22 +947,18 @@ class Esp32MopManager {
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(NUS_SERVICE_UUID);
     const rxChar = await service.getCharacteristic(NUS_RX_CHAR_UUID);
+    const txChar = await service.getCharacteristic(NUS_TX_CHAR_UUID);
+
+    await txChar.startNotifications();
+    txChar.addEventListener('characteristicvaluechanged', this.onTxValueChanged);
 
     this.bleDevice = device;
     this.bleRxChar = rxChar;
+    this.bleTxChar = txChar;
     this.rxBuffer = '';
 
-    try {
-      const txChar = await service.getCharacteristic(NUS_TX_CHAR_UUID);
-      await txChar.startNotifications();
-      txChar.addEventListener('characteristicvaluechanged', this.onTxValueChanged);
-      this.bleTxChar = txChar;
-    } catch {
-      // Backwards compatible if user flashed an older RX-only sketch
-      this.bleTxChar = null;
-    }
-
-    return device.name || 'ALAYA-MOP-ESP32';
+    await this.writeBleCommand('MOP_STATUS');
+    return device.name || ESP32_DEVICE_NAME;
   }
 
   public disconnectBle() {
@@ -607,7 +971,7 @@ class Esp32MopManager {
         this.bleDevice.gatt?.disconnect();
       }
     } catch {
-      // Ignore
+      // Ignore cleanup errors
     }
     this.bleDevice = null;
     this.bleRxChar = null;
@@ -615,11 +979,36 @@ class Esp32MopManager {
     this.state = { ...INITIAL_ESP32_TELEMETRY };
   }
 
+  public async startCleaning(durationSec = 120): Promise<string> {
+    if (!this.isBleConnected()) {
+      await this.connectBle();
+    }
+    const cleanSec = Math.max(1, Math.round(durationSec));
+    const cmd = `MOP_START:${cleanSec}`;
+    await this.writeBleCommand(cmd);
+    return `Sent "${cmd}" to ${this.getBleDeviceName() || ESP32_DEVICE_NAME}`;
+  }
+
+  public async emergencyStop(): Promise<string> {
+    if (!this.isBleConnected()) {
+      throw new Error('Cannot send STOP: ESP32 Bluetooth is not connected.');
+    }
+    await this.writeBleCommand('MOP_STOP');
+    return `Sent "MOP_STOP" to ${this.getBleDeviceName() || ESP32_DEVICE_NAME}`;
+  }
+
+  public async requestStatus(): Promise<void> {
+    if (!this.isBleConnected()) {
+      throw new Error('ESP32 Bluetooth is not connected.');
+    }
+    await this.writeBleCommand('MOP_STATUS');
+  }
+
   public async connectSerial(): Promise<void> {
     if (!isWebSerialSupportedEsp32()) {
       throw new Error('Web Serial requires Chrome or Edge on desktop.');
     }
-    const navSerial = (navigator as any).serial;
+    const navSerial = (navigator as unknown as { serial: any }).serial;
     const port = await navSerial.requestPort();
     await port.open({ baudRate: 115200 });
     this.serialPort = port;
@@ -645,26 +1034,13 @@ class Esp32MopManager {
     const clean = command.trim();
 
     if (transport === 'ble') {
-      if (!this.isBleConnected()) {
-        throw new Error('ESP32 Bluetooth not paired yet. Click "Pair ESP32 BLE" first.');
-      }
-      const bytes = new TextEncoder().encode(clean + '\n');
-      const writeOp = this.bleWriteQueue.then(async () => {
-        if (!this.bleRxChar) return;
-        if (typeof this.bleRxChar.writeValueWithoutResponse === 'function') {
-          await this.bleRxChar.writeValueWithoutResponse(bytes);
-        } else {
-          await this.bleRxChar.writeValue(bytes);
-        }
-      });
-      this.bleWriteQueue = writeOp.catch(() => {});
-      await writeOp;
-      return `Sent "${clean}" to ${this.getBleDeviceName() || 'ESP32'} via Bluetooth BLE`;
+      await this.writeBleCommand(clean);
+      return `Sent "${clean}" to ${this.getBleDeviceName() || ESP32_DEVICE_NAME} via Bluetooth BLE`;
     }
 
     if (transport === 'serial') {
       if (!this.isSerialConnected()) {
-        throw new Error('ESP32 USB Serial not connected. Click "Connect ESP32 USB" first.');
+        throw new Error('ESP32 USB Serial not connected.');
       }
       const writer = this.serialPort.writable.getWriter();
       try {
@@ -680,7 +1056,6 @@ class Esp32MopManager {
       return `Relayed "${clean}" through Arduino Serial -> ESP32`;
     }
 
-    // Local Wi-Fi HTTP mode
     const base = wifiBaseUrl.trim().replace(/\/+$/, '');
     if (!base) {
       throw new Error('Enter your ESP32 local URL (e.g. http://192.168.1.50).');
@@ -688,14 +1063,14 @@ class Esp32MopManager {
     const isStart = clean.startsWith('MOP_START');
     const secMatch = clean.match(/:(\d+)/);
     const endpoint = isStart
-      ? `${base}/mop?sec=${secMatch ? secMatch[1] : '10'}`
+      ? `${base}/mop?sec=${secMatch ? secMatch[1] : '120'}`
       : `${base}/dock`;
 
     const res = await fetch(endpoint, { method: 'GET', mode: 'cors' });
     if (!res.ok) {
       throw new Error(`ESP32 Wi-Fi HTTP ${res.status}`);
     }
-    return `Sent ${isStart ? 'MOP' : 'DOCK'} to ESP32 Wi-Fi (${endpoint})`;
+    return `Sent ${isStart ? 'MOP' : 'STOP'} to ESP32 Wi-Fi (${endpoint})`;
   }
 }
 

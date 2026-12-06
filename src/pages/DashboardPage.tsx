@@ -21,8 +21,8 @@ import { ScoreBreakdown } from '../components/ScoreBreakdown';
 import { CommandPanel } from '../components/CommandPanel';
 import { EventLogPanel } from '../components/EventLogPanel';
 import { isWebSerialSupported } from '../services/serialManager';
-import { Esp32Transport, Esp32TelemetryState } from '../services/esp32MopManager';
-import { Usb, Power, AlertTriangle, Play, Sparkles, CheckCircle2, MessageSquare, Clock, MapPin, Check, PlusCircle } from 'lucide-react';
+import { Esp32TelemetryState } from '../services/esp32MopManager';
+import { Usb, Power, AlertTriangle, Sparkles, CheckCircle2, Clock, MapPin, Check, PlusCircle } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 
 interface DashboardPageProps {
@@ -49,18 +49,12 @@ interface DashboardPageProps {
   vacuumState: VacuumIntegrationState;
   mopTargetMode: 'esp32' | 'tuya';
   onChangeMopTargetMode: (mode: 'esp32' | 'tuya') => void;
-  esp32Transport: Esp32Transport;
-  onChangeEsp32Transport: (t: Esp32Transport) => void;
-  esp32WifiUrl: string;
-  onChangeEsp32WifiUrl: (url: string) => void;
   esp32BleName: string | null;
-  esp32SerialConnected: boolean;
   esp32Telemetry: Esp32TelemetryState;
-  onSendEsp32Command: (cmd: string) => void;
   onConnectEsp32Ble: () => void;
   onDisconnectEsp32Ble: () => void;
-  onConnectEsp32Serial: () => void;
-  onDisconnectEsp32Serial: () => void;
+  onStartCleaningEsp32: () => void;
+  onStopCleaningEsp32: () => void;
   serialBaudRate: number;
   onChangeSerialBaudRate: (baud: number) => void;
   janitorAlertConfig: JanitorAlertConfig;
@@ -97,18 +91,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   vacuumState,
   mopTargetMode,
   onChangeMopTargetMode,
-  esp32Transport,
-  onChangeEsp32Transport,
-  esp32WifiUrl,
-  onChangeEsp32WifiUrl,
   esp32BleName,
-  esp32SerialConnected,
   esp32Telemetry,
-  onSendEsp32Command,
   onConnectEsp32Ble,
   onDisconnectEsp32Ble,
-  onConnectEsp32Serial,
-  onDisconnectEsp32Serial,
+  onStartCleaningEsp32,
+  onStopCleaningEsp32,
   serialBaudRate,
   onChangeSerialBaudRate,
   janitorAlertConfig,
@@ -290,18 +278,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         vacuumState={vacuumState}
         mopTargetMode={mopTargetMode}
         onChangeMopTargetMode={onChangeMopTargetMode}
-        esp32Transport={esp32Transport}
-        onChangeEsp32Transport={onChangeEsp32Transport}
-        esp32WifiUrl={esp32WifiUrl}
-        onChangeEsp32WifiUrl={onChangeEsp32WifiUrl}
         esp32BleName={esp32BleName}
-        esp32SerialConnected={esp32SerialConnected}
         esp32Telemetry={esp32Telemetry}
-        onSendEsp32Command={onSendEsp32Command}
         onConnectEsp32Ble={onConnectEsp32Ble}
         onDisconnectEsp32Ble={onDisconnectEsp32Ble}
-        onConnectEsp32Serial={onConnectEsp32Serial}
-        onDisconnectEsp32Serial={onDisconnectEsp32Serial}
+        onStartCleaningEsp32={onStartCleaningEsp32}
+        onStopCleaningEsp32={onStopCleaningEsp32}
       />
 
       {/* SECTION 2.3: Janitor SMS / Free Mobile Alert Trigger (Yellow & Red CUS) */}

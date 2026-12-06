@@ -23,7 +23,6 @@ import {
 } from './services/janitorAlertManager';
 import {
   esp32MopManager,
-  Esp32Transport,
   Esp32TelemetryState,
   INITIAL_ESP32_TELEMETRY,
 } from './services/esp32MopManager';
@@ -88,26 +87,7 @@ function AppContent() {
       return 'esp32';
     }
   });
-  const [esp32Transport, setEsp32Transport] = useState<Esp32Transport>(() => {
-    try {
-      const saved = localStorage.getItem('alaya_esp32_transport');
-      if (saved === 'serial' || saved === 'wifi' || saved === 'arduino_relay' || saved === 'ble') {
-        return saved;
-      }
-      return 'ble';
-    } catch {
-      return 'ble';
-    }
-  });
-  const [esp32WifiUrl, setEsp32WifiUrl] = useState<string>(() => {
-    try {
-      return localStorage.getItem('alaya_esp32_wifi_url') || 'http://192.168.4.1';
-    } catch {
-      return 'http://192.168.4.1';
-    }
-  });
   const [esp32BleName, setEsp32BleName] = useState<string | null>(null);
-  const [esp32SerialConnected, setEsp32SerialConnected] = useState<boolean>(false);
   const [esp32Telemetry, setEsp32Telemetry] = useState<Esp32TelemetryState>(INITIAL_ESP32_TELEMETRY);
   const [serialBaudRate, setSerialBaudRate] = useState<number>(() => {
     try {
@@ -313,36 +293,47 @@ function AppContent() {
     }
   }, []);
 
-  const handleChangeEsp32Transport = useCallback((transport: Esp32Transport) => {
-    setEsp32Transport(transport);
-    setVacuumState((prev) => ({ ...prev, lastError: null }));
-    try {
-      localStorage.setItem('alaya_esp32_transport', transport);
-    } catch {
-      // Ignore storage error
-    }
-  }, []);
-
-  const handleChangeEsp32WifiUrl = useCallback((url: string) => {
-    setEsp32WifiUrl(url);
-    try {
-      localStorage.setItem('alaya_esp32_wifi_url', url);
-    } catch {
-      // Ignore storage error
-    }
-  }, []);
+  useEffect(() => {
+    esp32MopManager.setCallbacks(
+      (nextState, rawLine) => {
+        setEsp32Telemetry(nextState);
+        if (
+          nextState.robotState === 'STOPPED' ||
+          nextState.robotState === 'COMPLETED' ||
+          nextState.robotState === 'ERROR'
+        ) {
+          setVacuumState((prev) => ({
+            ...prev,
+            vacuumState: nextState.robotState.toLowerCase(),
+            autoDockRemainingSec: 0,
+          }));
+        }
+        if (/STATE:(AUTO_MOP|SCANNING|REVERSING|STOPPED|ERROR|COMPLETED)/i.test(rawLine)) {
+          serialManager.logEvent(`ESP32 BLE: ${rawLine}`, 'system');
+        }
+      },
+      () => {
+        setEsp32BleName(null);
+        setEsp32Telemetry({ ...INITIAL_ESP32_TELEMETRY, robotState: 'STOPPED', remainingTimeSec: 0 });
+        setVacuumState((prev) => ({ ...prev, autoDockRemainingSec: 0 }));
+        showToast('ESP32 Bluetooth disconnected — robot entered safe STOP');
+        serialManager.logEvent('EVENT: ESP32 Bluetooth disconnected (Safe Stop)', 'system');
+      }
+    );
+  }, [showToast]);
 
   const handleConnectEsp32Ble = useCallback(async () => {
+    setVacuumState((prev) => ({ ...prev, isDispatching: true, lastError: null }));
     try {
       const name = await esp32MopManager.connectBle();
       setEsp32BleName(name);
-      setVacuumState((prev) => ({ ...prev, lastError: null }));
-      showToast(`Paired DIY ESP32 BLE: ${name}`);
-      serialManager.logEvent(`EVENT: Paired ESP32 BLE (${name})`, 'system');
+      setVacuumState((prev) => ({ ...prev, isDispatching: false, lastError: null }));
+      showToast(`Connected to ${name}`);
+      serialManager.logEvent(`EVENT: Connected ESP32 BLE (${name})`, 'system');
     } catch (err: any) {
-      const msg = err?.message || 'Bluetooth BLE pairing cancelled or failed.';
-      setVacuumState((prev) => ({ ...prev, lastError: msg }));
-      showToast(msg);
+      const errMsg = err?.message || 'Bluetooth connection cancelled or failed.';
+      setVacuumState((prev) => ({ ...prev, isDispatching: false, lastError: errMsg }));
+      showToast(errMsg);
     }
   }, [showToast]);
 
@@ -350,92 +341,62 @@ function AppContent() {
     esp32MopManager.disconnectBle();
     setEsp32BleName(null);
     setEsp32Telemetry(INITIAL_ESP32_TELEMETRY);
-    showToast('ESP32 BLE disconnected');
+    showToast('ESP32 Bluetooth disconnected');
+    serialManager.logEvent('EVENT: ESP32 Bluetooth disconnected', 'system');
   }, [showToast]);
 
-  useEffect(() => {
-    esp32MopManager.setCallbacks(
-      (nextState, rawLine) => {
-        setEsp32Telemetry(nextState);
-        if (
-          /DANGER|Obstacle|Clear path|MOPPING STARTED|MOP STARTED|STOPPED|MOP RELAY/i.test(
-            rawLine
-          )
-        ) {
-          serialManager.logEvent(`ROOMBA BLE: ${rawLine}`, 'system');
-        }
-      },
-      () => {
-        setEsp32BleName(null);
-        setEsp32Telemetry(INITIAL_ESP32_TELEMETRY);
-        showToast('ESP32 Bluetooth disconnected');
-        serialManager.logEvent('EVENT: ESP32 Bluetooth disconnected', 'system');
-      }
-    );
-  }, [showToast]);
-
-  const handleSendEsp32RawCommand = useCallback(
-    async (cmd: string) => {
-      try {
-        const msg = await esp32MopManager.sendCommand(
-          esp32Transport,
-          cmd,
-          esp32WifiUrl,
-          (c) => serialManager.sendCommand(c)
-        );
-        setVacuumState((prev) => ({
-          ...prev,
-          lastError: null,
-          autoDockRemainingSec:
-            cmd === 'STOP' || cmd === 'MOP_STOP' || cmd === 'MOP_DOCK'
-              ? 0
-              : prev.autoDockRemainingSec,
-          vacuumState:
-            cmd === 'STOP' || cmd === 'MOP_STOP' || cmd === 'MOP_DOCK'
-              ? 'docked'
-              : prev.vacuumState,
-        }));
-        setEsp32Telemetry((prev) => {
-          const next = { ...prev };
-          if (cmd === 'MOP_ON') next.mopRelayOn = true;
-          else if (cmd === 'MOP_OFF' || cmd === 'MOP_STOP' || cmd === 'MOP_DOCK') {
-            next.mopRelayOn = false;
-          }
-          if (cmd === 'STOP' || cmd === 'MOP_DOCK' || cmd === 'MOP_STOP') {
-            next.robotState = 'STANDBY';
-          } else if (['FWD', 'BACK', 'LEFT', 'RIGHT'].includes(cmd)) {
-            next.robotState = `MANUAL_${cmd}`;
-          }
-          return next;
-        });
-        serialManager.logEvent(`EVENT: ${msg}`, 'system');
-      } catch (err: any) {
-        const errMsg = err?.message || `Failed to send ${cmd} to ESP32`;
-        setVacuumState((prev) => ({ ...prev, lastError: errMsg }));
-        showToast(errMsg);
-      }
-    },
-    [esp32Transport, esp32WifiUrl, showToast]
-  );
-
-  const handleConnectEsp32Serial = useCallback(async () => {
+  const handleStartCleaningEsp32 = useCallback(async () => {
+    setVacuumState((prev) => ({ ...prev, isDispatching: true, lastError: null }));
     try {
-      await esp32MopManager.connectSerial();
-      setEsp32SerialConnected(true);
-      setVacuumState((prev) => ({ ...prev, lastError: null }));
-      showToast('ESP32 USB Serial connected (115200 baud)');
-      serialManager.logEvent('EVENT: ESP32 USB Serial connected', 'system');
+      const msg = await esp32MopManager.startCleaning(120);
+      const deviceName = esp32MopManager.getBleDeviceName() || 'ALAYA-MOP-ESP32';
+      setEsp32BleName(deviceName);
+      setEsp32Telemetry((prev) => ({
+        ...prev,
+        robotState: 'AUTO_MOP',
+        mopRelayOn: true,
+        remainingTimeSec: prev.remainingTimeSec && prev.remainingTimeSec > 0 ? prev.remainingTimeSec : 120,
+      }));
+      setVacuumState((prev) => ({
+        ...prev,
+        isDispatching: false,
+        vacuumState: 'auto_mop',
+        lastError: null,
+      }));
+      showToast('Cleaning started (120s autonomous mode)');
+      serialManager.logEvent(`EVENT: ${msg}`, 'system');
     } catch (err: any) {
-      const msg = err?.message || 'ESP32 USB connection failed.';
-      setVacuumState((prev) => ({ ...prev, lastError: msg }));
-      showToast(msg);
+      const errMsg = err?.message || 'Failed to connect or start ALAYA-MOP-ESP32.';
+      setEsp32BleName(esp32MopManager.getBleDeviceName());
+      setVacuumState((prev) => ({ ...prev, isDispatching: false, lastError: errMsg }));
+      showToast(errMsg);
+      serialManager.logEvent(`ERROR: ${errMsg}`, 'system');
     }
   }, [showToast]);
 
-  const handleDisconnectEsp32Serial = useCallback(async () => {
-    await esp32MopManager.disconnectSerial();
-    setEsp32SerialConnected(false);
-    showToast('ESP32 USB Serial disconnected');
+  const handleStopCleaningEsp32 = useCallback(async () => {
+    try {
+      const msg = await esp32MopManager.emergencyStop();
+      setEsp32Telemetry((prev) => ({
+        ...prev,
+        robotState: 'STOPPED',
+        mopRelayOn: false,
+        remainingTimeSec: 0,
+      }));
+      setVacuumState((prev) => ({
+        ...prev,
+        isDispatching: false,
+        vacuumState: 'stopped',
+        autoDockRemainingSec: 0,
+        lastError: null,
+      }));
+      showToast('EMERGENCY STOP confirmed by ESP32');
+      serialManager.logEvent(`EVENT: ${msg}`, 'system');
+    } catch (err: any) {
+      const errMsg = err?.message || 'Failed to send MOP_STOP to ESP32.';
+      setVacuumState((prev) => ({ ...prev, isDispatching: false, lastError: errMsg }));
+      showToast(errMsg);
+    }
   }, [showToast]);
 
   useEffect(() => {
@@ -446,12 +407,7 @@ function AppContent() {
           setTimeout(async () => {
             if (mopTargetMode === 'esp32') {
               try {
-                const msg = await esp32MopManager.sendCommand(
-                  esp32Transport,
-                  'MOP_DOCK',
-                  esp32WifiUrl,
-                  (cmd) => serialManager.sendCommand(cmd)
-                );
+                const msg = await esp32MopManager.emergencyStop();
                 const entry: VacuumDispatchRecord = {
                   id: `esp32-${Date.now()}`,
                   timestamp: new Date().toTimeString().split(' ')[0],
@@ -463,15 +419,11 @@ function AppContent() {
                 };
                 setVacuumState((s) => ({
                   ...s,
-                  vacuumState: 'docked',
+                  vacuumState: 'stopped',
                   history: [entry, ...s.history].slice(0, 10),
                 }));
-                showToast('Auto-Dock timer finished: ESP32 mop stopped');
-                serialManager.logEvent(`EVENT: ${msg}`, 'system');
-              } catch (err: any) {
-                const errMsg = err?.message || 'ESP32 auto-dock failed';
-                setVacuumState((s) => ({ ...s, lastError: errMsg }));
-                showToast(errMsg);
+              } catch {
+                // Handled by ESP32 hardware 120s timer
               }
               return;
             }
@@ -503,14 +455,7 @@ function AppContent() {
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [
-    vacuumState.autoDockRemainingSec,
-    refreshVacuumStatus,
-    showToast,
-    mopTargetMode,
-    esp32Transport,
-    esp32WifiUrl,
-  ]);
+  }, [vacuumState.autoDockRemainingSec, refreshVacuumStatus, showToast, mopTargetMode]);
 
   useEffect(() => {
     if (cooldownUntil <= Date.now()) {
@@ -586,55 +531,19 @@ function AppContent() {
 
       if (mopTargetMode === 'esp32') {
         try {
-          const cmd = `MOP_START:${mopDurationSec}`;
-          const msg = await esp32MopManager.sendCommand(
-            esp32Transport,
-            cmd,
-            esp32WifiUrl,
-            (c) => serialManager.sendCommand(c)
-          );
-          const entry: VacuumDispatchRecord = {
-            id: `esp32-${Date.now()}`,
-            timestamp: new Date().toTimeString().split(' ')[0],
-            triggerSource: source,
-            action: 'mop',
-            mode: 'esp32',
-            ok: true,
-            message: msg,
-          };
+          const msg = await esp32MopManager.startCleaning(120);
+          setEsp32BleName(esp32MopManager.getBleDeviceName());
           setVacuumState((prev) => ({
             ...prev,
             isDispatching: false,
-            vacuumState: 'mopping',
-            autoDockRemainingSec: mopDurationSec > 0 ? mopDurationSec : 0,
+            vacuumState: 'auto_mop',
             lastError: null,
-            history: [entry, ...prev.history].slice(0, 10),
           }));
-          const durSuffix = mopDurationSec > 0 ? ` (${mopDurationSec}s -> Auto-Dock)` : '';
-          showToast(
-            source === 'auto_wet'
-              ? `Wet Floor! DIY ESP32 Mop Started${durSuffix}`
-              : `DIY ESP32 Mop Started${durSuffix}`
-          );
+          showToast('Wet Floor! ALAYA ESP32 Cleaning Started (120s)');
           serialManager.logEvent(`EVENT: ${msg}`, 'system');
         } catch (err: any) {
-          const errMsg = err?.message || 'Failed to reach DIY ESP32 mop';
-          const entry: VacuumDispatchRecord = {
-            id: `esp32-${Date.now()}`,
-            timestamp: new Date().toTimeString().split(' ')[0],
-            triggerSource: source,
-            action: 'mop',
-            mode: 'esp32',
-            ok: false,
-            message: errMsg,
-          };
-          setVacuumState((prev) => ({
-            ...prev,
-            isDispatching: false,
-            lastError: errMsg,
-            history: [entry, ...prev.history].slice(0, 10),
-          }));
-          showToast(errMsg);
+          const errMsg = err?.message || 'Failed to start ALAYA-MOP-ESP32';
+          setVacuumState((prev) => ({ ...prev, isDispatching: false, lastError: errMsg }));
           serialManager.logEvent(`ERROR: ${errMsg}`, 'system');
         }
         return;
@@ -693,48 +602,14 @@ function AppContent() {
         serialManager.logEvent(`ERROR: ${msg}`, 'system');
       }
     },
-    [showToast, mopDurationSec, fetchVacuumApi, mopTargetMode, esp32Transport, esp32WifiUrl]
+    [showToast, mopDurationSec, fetchVacuumApi, mopTargetMode]
   );
 
   const handleReturnDock = async () => {
     setVacuumState((prev) => ({ ...prev, isDispatching: true, lastError: null }));
 
     if (mopTargetMode === 'esp32') {
-      try {
-        const msg = await esp32MopManager.sendCommand(
-          esp32Transport,
-          'MOP_DOCK',
-          esp32WifiUrl,
-          (c) => serialManager.sendCommand(c)
-        );
-        const entry: VacuumDispatchRecord = {
-          id: `esp32-${Date.now()}`,
-          timestamp: new Date().toTimeString().split(' ')[0],
-          triggerSource: 'manual',
-          action: 'dock',
-          mode: 'esp32',
-          ok: true,
-          message: msg,
-        };
-        setVacuumState((prev) => ({
-          ...prev,
-          isDispatching: false,
-          vacuumState: 'docked',
-          autoDockRemainingSec: 0,
-          lastError: null,
-          history: [entry, ...prev.history].slice(0, 10),
-        }));
-        showToast('DIY ESP32 Mop Stopped / Returning to Dock');
-        serialManager.logEvent(`EVENT: ${msg}`, 'system');
-      } catch (err: any) {
-        const errMsg = err?.message || 'Failed to stop DIY ESP32 mop';
-        setVacuumState((prev) => ({
-          ...prev,
-          isDispatching: false,
-          lastError: errMsg,
-        }));
-        showToast(errMsg);
-      }
+      await handleStopCleaningEsp32();
       return;
     }
 
@@ -986,18 +861,12 @@ function AppContent() {
             vacuumState={vacuumState}
             mopTargetMode={mopTargetMode}
             onChangeMopTargetMode={handleChangeMopTargetMode}
-            esp32Transport={esp32Transport}
-            onChangeEsp32Transport={handleChangeEsp32Transport}
-            esp32WifiUrl={esp32WifiUrl}
-            onChangeEsp32WifiUrl={handleChangeEsp32WifiUrl}
             esp32BleName={esp32BleName}
-            esp32SerialConnected={esp32SerialConnected}
             esp32Telemetry={esp32Telemetry}
-            onSendEsp32Command={handleSendEsp32RawCommand}
             onConnectEsp32Ble={handleConnectEsp32Ble}
             onDisconnectEsp32Ble={handleDisconnectEsp32Ble}
-            onConnectEsp32Serial={handleConnectEsp32Serial}
-            onDisconnectEsp32Serial={handleDisconnectEsp32Serial}
+            onStartCleaningEsp32={handleStartCleaningEsp32}
+            onStopCleaningEsp32={handleStopCleaningEsp32}
             serialBaudRate={serialBaudRate}
             onChangeSerialBaudRate={handleChangeSerialBaudRate}
             janitorAlertConfig={janitorAlertConfig}
