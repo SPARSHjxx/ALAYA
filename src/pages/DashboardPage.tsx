@@ -1,10 +1,20 @@
 import React from 'react';
-import { AlayaTelemetry, ConnectionStatus, EventLogEntry, TelemetryHistoryPoint, ActiveReportItem, VacuumIntegrationState } from '../types';
+import {
+  AlayaTelemetry,
+  ConnectionStatus,
+  EventLogEntry,
+  TelemetryHistoryPoint,
+  ActiveReportItem,
+  VacuumIntegrationState,
+  JanitorAlertConfig,
+  JanitorAlertRecord,
+} from '../types';
 import { CircularGauge } from '../components/CircularGauge';
 import { PredictionCard } from '../components/PredictionCard';
 import { AirQualityCard } from '../components/AirQualityCard';
 import { SensorTiles } from '../components/SensorTiles';
 import { AgaroVacuumCard } from '../components/AgaroVacuumCard';
+import { JanitorAlertCard } from '../components/JanitorAlertCard';
 import { CleaningVerificationCard } from '../components/CleaningVerificationCard';
 import { LiveTelemetryChart } from '../components/LiveTelemetryChart';
 import { ScoreBreakdown } from '../components/ScoreBreakdown';
@@ -53,6 +63,14 @@ interface DashboardPageProps {
   onDisconnectEsp32Serial: () => void;
   serialBaudRate: number;
   onChangeSerialBaudRate: (baud: number) => void;
+  janitorAlertConfig: JanitorAlertConfig;
+  onChangeJanitorAlertConfig: (next: JanitorAlertConfig) => void;
+  onSendTestAlert: () => void;
+  isSendingAlert: boolean;
+  janitorAlertError: string | null;
+  janitorAlertHistory: JanitorAlertRecord[];
+  alertCooldownRemainingSec: number;
+  onResetAlertCooldown: () => void;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
@@ -93,6 +111,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onDisconnectEsp32Serial,
   serialBaudRate,
   onChangeSerialBaudRate,
+  janitorAlertConfig,
+  onChangeJanitorAlertConfig,
+  onSendTestAlert,
+  isSendingAlert,
+  janitorAlertError,
+  janitorAlertHistory,
+  alertCooldownRemainingSec,
+  onResetAlertCooldown,
 }) => {
   const serialSupported = isWebSerialSupported();
   const { t, currentLanguage } = useLanguage();
@@ -276,6 +302,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         onDisconnectEsp32Ble={onDisconnectEsp32Ble}
         onConnectEsp32Serial={onConnectEsp32Serial}
         onDisconnectEsp32Serial={onDisconnectEsp32Serial}
+      />
+
+      {/* SECTION 2.3: Janitor SMS / Free Mobile Alert Trigger (Yellow & Red CUS) */}
+      <JanitorAlertCard
+        cus={telemetry.cus}
+        band={telemetry.band}
+        config={janitorAlertConfig}
+        onChangeConfig={onChangeJanitorAlertConfig}
+        onSendTestAlert={onSendTestAlert}
+        isSending={isSendingAlert}
+        lastError={janitorAlertError}
+        history={janitorAlertHistory}
+        cooldownRemainingSec={alertCooldownRemainingSec}
+        onResetCooldown={onResetAlertCooldown}
       />
 
       {/* SECTION 2.5: Active Complaints & Live Incident Feed */}

@@ -4,8 +4,23 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { AlayaTelemetry, ConnectionStatus, EventLogEntry, TelemetryHistoryPoint, ActiveReportItem, VacuumIntegrationState, VacuumDispatchRecord } from './types';
+import {
+  AlayaTelemetry,
+  ConnectionStatus,
+  EventLogEntry,
+  TelemetryHistoryPoint,
+  ActiveReportItem,
+  VacuumIntegrationState,
+  VacuumDispatchRecord,
+  JanitorAlertConfig,
+  JanitorAlertRecord,
+} from './types';
 import { serialManager, INITIAL_TELEMETRY, isWebSerialSupported } from './services/serialManager';
+import {
+  loadJanitorAlertConfig,
+  saveJanitorAlertConfig,
+  dispatchJanitorAlert,
+} from './services/janitorAlertManager';
 import {
   esp32MopManager,
   Esp32Transport,
@@ -104,6 +119,15 @@ function AppContent() {
   });
   const prevWetRef = useRef<0 | 1>(INITIAL_TELEMETRY.wet);
   const sampleCounterRef = useRef<number>(0);
+  const [janitorAlertConfig, setJanitorAlertConfig] = useState<JanitorAlertConfig>(() =>
+    loadJanitorAlertConfig()
+  );
+  const [janitorAlertHistory, setJanitorAlertHistory] = useState<JanitorAlertRecord[]>([]);
+  const [isSendingAlert, setIsSendingAlert] = useState<boolean>(false);
+  const [janitorAlertError, setJanitorAlertError] = useState<string | null>(null);
+  const [alertCooldownUntil, setAlertCooldownUntil] = useState<number>(0);
+  const [alertCooldownRemainingSec, setAlertCooldownRemainingSec] = useState<number>(0);
+  const lastAlertedBandRef = useRef<0 | 1 | 2>(0);
   const [activeReports, setActiveReports] = useState<ActiveReportItem[]>([
     {
       id: 'INC-2041',
@@ -334,7 +358,9 @@ function AppContent() {
       (nextState, rawLine) => {
         setEsp32Telemetry(nextState);
         if (
-          /DANGER|Obstacle|Clear path|MOPPING STARTED|STOPPED \/ DOCKED|MOP RELAY/i.test(rawLine)
+          /DANGER|Obstacle|Clear path|MOPPING STARTED|MOP STARTED|STOPPED|MOP RELAY/i.test(
+            rawLine
+          )
         ) {
           serialManager.logEvent(`ROOMBA BLE: ${rawLine}`, 'system');
         }
@@ -369,11 +395,19 @@ function AppContent() {
               ? 'docked'
               : prev.vacuumState,
         }));
-        if (cmd === 'MOP_ON') {
-          setEsp32Telemetry((prev) => ({ ...prev, mopRelayOn: true }));
-        } else if (cmd === 'MOP_OFF' || cmd === 'STOP' || cmd === 'MOP_STOP' || cmd === 'MOP_DOCK') {
-          setEsp32Telemetry((prev) => ({ ...prev, mopRelayOn: false }));
-        }
+        setEsp32Telemetry((prev) => {
+          const next = { ...prev };
+          if (cmd === 'MOP_ON') next.mopRelayOn = true;
+          else if (cmd === 'MOP_OFF' || cmd === 'MOP_STOP' || cmd === 'MOP_DOCK') {
+            next.mopRelayOn = false;
+          }
+          if (cmd === 'STOP' || cmd === 'MOP_DOCK' || cmd === 'MOP_STOP') {
+            next.robotState = 'STANDBY';
+          } else if (['FWD', 'BACK', 'LEFT', 'RIGHT'].includes(cmd)) {
+            next.robotState = `MANUAL_${cmd}`;
+          }
+          return next;
+        });
         serialManager.logEvent(`EVENT: ${msg}`, 'system');
       } catch (err: any) {
         const errMsg = err?.message || `Failed to send ${cmd} to ESP32`;
@@ -752,6 +786,81 @@ function AppContent() {
     }
   }, [telemetry.wet, autoMopEnabled, cooldownUntil, triggerMopDispatch]);
 
+  useEffect(() => {
+    if (alertCooldownUntil <= Date.now()) {
+      setAlertCooldownRemainingSec(0);
+      return;
+    }
+    const updateAlertRem = () => {
+      setAlertCooldownRemainingSec(
+        Math.max(0, Math.ceil((alertCooldownUntil - Date.now()) / 1000))
+      );
+    };
+    updateAlertRem();
+    const timer = setInterval(updateAlertRem, 1000);
+    return () => clearInterval(timer);
+  }, [alertCooldownUntil]);
+
+  const handleChangeJanitorAlertConfig = useCallback((next: JanitorAlertConfig) => {
+    setJanitorAlertConfig(next);
+    setJanitorAlertError(null);
+    saveJanitorAlertConfig(next);
+  }, []);
+
+  const handleTriggerJanitorAlert = useCallback(
+    async (source: 'auto_yellow' | 'auto_red' | 'test', snapshot: AlayaTelemetry) => {
+      setIsSendingAlert(true);
+      setJanitorAlertError(null);
+      if (source !== 'test') {
+        setAlertCooldownUntil(Date.now() + 300_000);
+      }
+
+      const record = await dispatchJanitorAlert(janitorAlertConfig, snapshot, source);
+      setIsSendingAlert(false);
+      setJanitorAlertHistory((prev) => [record, ...prev].slice(0, 10));
+
+      if (record.ok) {
+        showToast(
+          source === 'test'
+            ? 'Test alert sent to ntfy phone app!'
+            : `Janitor Alert (${snapshot.band === 2 ? 'RED' : 'YELLOW'}): ${record.message}`
+        );
+        serialManager.logEvent(`ALERT: ${record.message}`, 'system');
+      } else {
+        setJanitorAlertError(record.message);
+        if (source === 'test') {
+          showToast(record.message);
+        }
+        serialManager.logEvent(`ALERT ERROR: ${record.message}`, 'system');
+      }
+    },
+    [janitorAlertConfig, showToast]
+  );
+
+  // Automatic Yellow / Red CUS Score Janitor Alert Trigger
+  useEffect(() => {
+    const band = telemetry.band;
+    if (band === 0) {
+      lastAlertedBandRef.current = 0;
+      return;
+    }
+    if (!janitorAlertConfig.enabled) return;
+    if (band < janitorAlertConfig.triggerMinBand) return;
+
+    const isEscalation = band > lastAlertedBandRef.current;
+    const cooldownDone = Date.now() >= alertCooldownUntil;
+    if (isEscalation || cooldownDone) {
+      lastAlertedBandRef.current = band;
+      handleTriggerJanitorAlert(band === 2 ? 'auto_red' : 'auto_yellow', telemetry);
+    }
+  }, [
+    telemetry,
+    janitorAlertConfig.enabled,
+    janitorAlertConfig.triggerMinBand,
+    alertCooldownUntil,
+    handleTriggerJanitorAlert,
+  ]);
+
   const handleChangeSerialBaudRate = useCallback((baud: number) => {
     setSerialBaudRate(baud);
     try {
@@ -891,6 +1000,14 @@ function AppContent() {
             onDisconnectEsp32Serial={handleDisconnectEsp32Serial}
             serialBaudRate={serialBaudRate}
             onChangeSerialBaudRate={handleChangeSerialBaudRate}
+            janitorAlertConfig={janitorAlertConfig}
+            onChangeJanitorAlertConfig={handleChangeJanitorAlertConfig}
+            onSendTestAlert={() => handleTriggerJanitorAlert('test', telemetry)}
+            isSendingAlert={isSendingAlert}
+            janitorAlertError={janitorAlertError}
+            janitorAlertHistory={janitorAlertHistory}
+            alertCooldownRemainingSec={alertCooldownRemainingSec}
+            onResetAlertCooldown={() => setAlertCooldownUntil(0)}
           />
         )}
 

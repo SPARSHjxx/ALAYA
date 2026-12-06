@@ -331,6 +331,8 @@ export const AgaroVacuumCard: React.FC<AgaroVacuumCardProps> = ({
                     ? 'text-[#E0525A]'
                     : esp32Telemetry.distanceCm > 0 && esp32Telemetry.distanceCm <= 25
                     ? 'text-[#F5B301]'
+                    : esp32Telemetry.distanceCm === 0
+                    ? 'text-[#9AA3B5]'
                     : 'text-[#3BB54A]'
                 }`}
               >

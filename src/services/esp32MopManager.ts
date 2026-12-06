@@ -75,9 +75,11 @@ bool bleConnected = false;
 
 bool autoMode = false;
 bool manualMode = false;
+bool manualForward = false;
 bool mopOn = false;
 unsigned long autoStopAtMs = 0;
 unsigned long lastTelemetryMs = 0;
+int lastValidDistance = 999;
 
 String pendingCmd = "";
 volatile bool hasPendingCmd = false;
@@ -87,7 +89,8 @@ void handleCmd(String cmd);
 void sendStatus(const String &msg) {
   Serial.println(msg);
   if (bleConnected && pTxChar != nullptr) {
-    pTxChar->setValue((msg + "\\n").c_str());
+    String line = msg + "\\n";
+    pTxChar->setValue((uint8_t*)line.c_str(), line.length());
     pTxChar->notify();
   }
 }
@@ -138,11 +141,17 @@ void turnLeft() {
   digitalWrite(IN2, LOW);
 }
 
+void activeBrake() {
+  backward();
+  delay(60);
+  stopMotors();
+}
+
 // ==========================================
-// ULTRASONIC SENSOR
+// ULTRASONIC SENSOR (Standard Clean HC-SR04 Timing)
 // ==========================================
 
-int getDistance() {
+int rawPingCm() {
   digitalWrite(TRIG_PIN, LOW);
   delayMicroseconds(3);
 
@@ -150,11 +159,31 @@ int getDistance() {
   delayMicroseconds(10);
   digitalWrite(TRIG_PIN, LOW);
 
-  long duration = pulseIn(ECHO_PIN, HIGH, 30000);
+  long duration = pulseIn(ECHO_PIN, HIGH, 28000);
   if (duration == 0) {
     return 0;
   }
   return (int)(duration * 0.0343 / 2.0);
+}
+
+int getDistance() {
+  int d = rawPingCm();
+
+  // If sensor suddenly reads 0 right after seeing a close wall (<= 30cm), confirm once after 45ms
+  if (d == 0 && lastValidDistance > 0 && lastValidDistance <= 30) {
+    delay(45);
+    int d2 = rawPingCm();
+    if (d2 == 0) {
+      // <2cm blind zone against wall -> report 3cm so robot reverses!
+      return 3;
+    }
+    d = d2;
+  }
+
+  if (d > 0 && d < 400) {
+    lastValidDistance = d;
+  }
+  return d;
 }
 
 // ==========================================
@@ -188,8 +217,8 @@ bool waitAbortable(unsigned long ms) {
 // ==========================================
 
 void emergencyReverse() {
-  stopMotors();
-  if (waitAbortable(150)) return;
+  activeBrake();
+  if (waitAbortable(120)) return;
 
   backward();
   if (waitAbortable(REVERSE_TIME)) return;
@@ -248,6 +277,7 @@ void handleCmd(String cmd) {
     if (idx > 0) sec = cmd.substring(idx + 1).toInt();
 
     manualMode = false;
+    manualForward = false;
     autoMode = true;
     setMopRelay(true);
     autoStopAtMs = (sec > 0) ? millis() + (unsigned long)sec * 1000UL : 0;
@@ -256,6 +286,7 @@ void handleCmd(String cmd) {
   else if (cmd == "MOP_DOCK" || cmd == "MOP_STOP" || cmd == "STOP") {
     autoMode = false;
     manualMode = false;
+    manualForward = false;
     autoStopAtMs = 0;
     stopMotors();
     setMopRelay(false);
@@ -272,6 +303,7 @@ void handleCmd(String cmd) {
   else if (cmd == "FWD") {
     autoMode = false;
     manualMode = true;
+    manualForward = true;
     autoStopAtMs = 0;
     forward();
     sendStatus("ESP32: MANUAL FWD");
@@ -279,6 +311,7 @@ void handleCmd(String cmd) {
   else if (cmd == "BACK") {
     autoMode = false;
     manualMode = true;
+    manualForward = false;
     autoStopAtMs = 0;
     backward();
     sendStatus("ESP32: MANUAL BACK");
@@ -286,6 +319,7 @@ void handleCmd(String cmd) {
   else if (cmd == "LEFT") {
     autoMode = false;
     manualMode = true;
+    manualForward = false;
     autoStopAtMs = 0;
     turnLeft();
     sendStatus("ESP32: MANUAL LEFT");
@@ -293,6 +327,7 @@ void handleCmd(String cmd) {
   else if (cmd == "RIGHT") {
     autoMode = false;
     manualMode = true;
+    manualForward = false;
     autoStopAtMs = 0;
     turnRight();
     sendStatus("ESP32: MANUAL RIGHT");
@@ -402,13 +437,27 @@ void loop() {
     }
     else if (distance > 0 && distance <= OBSTACLE_DISTANCE) {
       sendStatus("Obstacle detected!");
-      stopMotors();
+      activeBrake();
       if (!waitAbortable(150) && autoMode) {
         findClearPath();
       }
     }
     else {
       forward();
+    }
+  }
+  // Safety Guard during Manual Forward so remote control never crashes into obstacles!
+  else if (manualMode && manualForward) {
+    if (distance > 0 && distance <= OBSTACLE_DISTANCE) {
+      activeBrake();
+      if (distance < DANGER_DISTANCE) {
+        backward();
+        delay(250);
+        stopMotors();
+      }
+      manualForward = false;
+      manualMode = false;
+      sendStatus("Obstacle detected! Manual FWD stopped");
     }
   }
 

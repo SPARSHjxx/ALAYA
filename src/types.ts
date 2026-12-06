@@ -80,3 +80,22 @@ export interface VacuumIntegrationState {
   history: VacuumDispatchRecord[];
 }
 
+export type JanitorAlertChannel = 'ntfy';
+
+export interface JanitorAlertConfig {
+  enabled: boolean;
+  triggerMinBand: 1 | 2; // 1 = Yellow & Red (CUS >= 40), 2 = Red Only (CUS >= 70)
+  washroomLabel: string;
+  ntfyTopic: string;    // e.g. alaya-janitor-alert-01 (for 100% free ntfy.sh mobile push)
+}
+
+export interface JanitorAlertRecord {
+  id: string;
+  timestamp: string;
+  band: 0 | 1 | 2;
+  cus: number;
+  channel: JanitorAlertChannel;
+  source: 'auto_yellow' | 'auto_red' | 'test';
+  ok: boolean;
+  message: string;
+}
