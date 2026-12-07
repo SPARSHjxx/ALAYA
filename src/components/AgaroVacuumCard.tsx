@@ -148,6 +148,18 @@ export const AgaroVacuumCard: React.FC<AgaroVacuumCardProps> = ({
                       ? `Tuya Cloud (${vacuumState.mode === 'scene' ? 'Smart Life Scene' : 'Device DP'})`
                       : 'Dry-Run Mode (Tuya .env keys pending)'}
                   </span>
+                  {vacuumState.configured && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`font-bold ${
+                          vacuumState.online ? 'text-[#3BB54A]' : 'text-[#E0525A]'
+                        }`}
+                      >
+                        {vacuumState.online ? 'Online' : 'Offline (Asleep)'}
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">State: {vacuumState.vacuumState}</span>
                   {vacuumState.battery !== null && (

@@ -83,24 +83,70 @@ export async function dispatchJanitorAlert(
     source,
   };
 
+  const title = `ALAYA ${telemetry.band === 2 ? 'RED' : 'YELLOW'} ALERT (CUS ${cusRounded})`;
+  const priority = telemetry.band === 2 ? 'urgent' : 'high';
+  const tags = telemetry.band === 2 ? 'rotating_light,warning' : 'warning';
+
   try {
     const cleanTopic = config.ntfyTopic.trim().replace(/[^a-zA-Z0-9_-]/g, '');
     if (!cleanTopic) {
       throw new Error('Enter your ntfy topic name first (e.g. alaya-washroom-01).');
     }
 
-    const res = await fetch(`https://ntfy.sh/${encodeURIComponent(cleanTopic)}`, {
-      method: 'POST',
-      headers: {
-        Title: `ALAYA ${telemetry.band === 2 ? 'RED' : 'YELLOW'} ALERT (CUS ${cusRounded})`,
-        Priority: telemetry.band === 2 ? 'urgent' : 'high',
-        Tags: telemetry.band === 2 ? 'rotating_light,warning' : 'warning',
-      },
-      body: bodyMsg,
-    });
+    const params = new URLSearchParams({ title, priority, tags });
+    const directUrl = `https://ntfy.sh/${encodeURIComponent(cleanTopic)}?${params.toString()}`;
 
-    if (!res.ok) {
-      throw new Error(`ntfy.sh returned HTTP ${res.status}`);
+    let sent = false;
+    let lastErrMsg = '';
+
+    // 1. Try server-side /api/ntfy relay first (works reliably on AI Studio & Vercel even if ISP/adblocker filters browser calls)
+    try {
+      const proxyRes = await fetch('/api/ntfy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: cleanTopic,
+          title,
+          priority,
+          tags,
+          message: bodyMsg,
+        }),
+      });
+      const proxyText = await proxyRes.text().catch(() => '');
+      let proxyJson: any = null;
+      try {
+        proxyJson = proxyText ? JSON.parse(proxyText) : null;
+      } catch {
+        proxyJson = null;
+      }
+      if (proxyRes.ok && proxyJson?.ok) {
+        sent = true;
+      } else if (proxyJson?.error) {
+        lastErrMsg = proxyJson.error;
+      }
+    } catch {
+      // Fall back to direct browser publish below
+    }
+
+    // 2. Fallback: Direct zero-preflight simple POST to ntfy.sh (works on static GitHub Pages / Netlify / Shared URL)
+    if (!sent) {
+      try {
+        const res = await fetch(directUrl, {
+          method: 'POST',
+          body: bodyMsg,
+        });
+        if (res.ok) {
+          sent = true;
+        } else {
+          lastErrMsg = `ntfy.sh returned HTTP ${res.status}`;
+        }
+      } catch (directErr: any) {
+        lastErrMsg = directErr?.message || lastErrMsg || 'Direct ntfy.sh request blocked';
+      }
+    }
+
+    if (!sent) {
+      throw new Error(lastErrMsg || 'Unable to reach ntfy.sh');
     }
 
     playJanitorAlertBeep(telemetry.band);

@@ -655,6 +655,51 @@ async function createServer() {
     }
   });
 
+  // 7. Janitor ntfy.sh Server Relay
+  app.post('/api/ntfy', async (req, res) => {
+    try {
+      const rawTopic = String(req.body?.topic || '').trim();
+      const cleanTopic = rawTopic.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+      const title = String(req.body?.title || 'ALAYA Washroom Alert').slice(0, 120);
+      const message = String(req.body?.message || '').trim().slice(0, 500);
+      const priority = req.body?.priority === 'urgent' ? 5 : 4;
+      const tags = String(req.body?.tags || 'warning')
+        .split(',')
+        .map((t) => t.trim().replace(/[^a-zA-Z0-9_-]/g, ''))
+        .filter(Boolean);
+
+      if (!cleanTopic || !message) {
+        res.status(400).json({ ok: false, error: 'Valid ntfy topic and message are required' });
+        return;
+      }
+
+      const upstream = await fetch('https://ntfy.sh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: cleanTopic,
+          title,
+          message,
+          priority,
+          tags,
+        }),
+      });
+
+      if (!upstream.ok) {
+        const errText = await upstream.text().catch(() => '');
+        res.status(502).json({
+          ok: false,
+          error: `ntfy.sh returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`,
+        });
+        return;
+      }
+
+      res.json({ ok: true, topic: cleanTopic });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to relay alert to ntfy.sh' });
+    }
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
