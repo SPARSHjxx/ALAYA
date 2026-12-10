@@ -24,6 +24,7 @@ import {
   VacuumIntegrationState,
 } from '../types';
 import { buildPreviousDataSnapshot } from '../services/historyStore';
+import { buildLocalAlayaReply } from '../services/localChatAssistant';
 import { useLanguage } from '../i18n/LanguageContext';
 
 interface ChatMessage {
@@ -46,19 +47,7 @@ interface AlayaChatbotProps {
 const MASCOT_STORAGE_KEY = 'alaya_mascot_enabled';
 const CUSTOM_MASCOT_PHOTO_KEY = 'alaya_custom_mascot_photo_v1';
 
-function formatReadableChatError(rawMsg: string, httpStatus?: number): string {
-  const cleaned = String(rawMsg || '').trim();
-  if (httpStatus === 403 || /GEMINI_API_KEY|API_KEY_INVALID|PERMISSION_DENIED/i.test(cleaned)) {
-    return `${cleaned || 'Gemini API key issue.'} Please verify GEMINI_API_KEY in Settings > Secrets.`;
-  }
-  if (httpStatus === 503 || /503|UNAVAILABLE|high demand|temporarily busy/i.test(cleaned)) {
-    return 'AI server par abhi high demand hai (503). Automatic retry ke baad bhi server busy tha — neeche Retry button dabayein ya 5–10 second mein dobara try karein.';
-  }
-  if (httpStatus === 429 || /429|RESOURCE_EXHAUSTED|rate limit/i.test(cleaned)) {
-    return 'Temporary rate limit reached (429). Thodi der ruk kar Retry karein.';
-  }
-  return cleaned || 'Request complete nahi ho saki. Please try again.';
-}
+// Local assistant fallback handles static/GitHub hosting seamlessly when /api/chat is unavailable.
 
 async function resizeImageToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -304,42 +293,58 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
       });
 
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
-        const errText = formatReadableChatError(
-          data?.error || `HTTP ${res.status}`,
-          res.status
-        );
+      if (res.ok && data?.ok && data?.reply) {
         setMessages((prev) => [
           ...prev,
           {
-            id: `err-${Date.now()}`,
+            id: `m-${Date.now()}`,
             role: 'model',
-            text: errText,
+            text: data.reply,
             time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            retryQuery: query,
           },
         ]);
         return;
       }
+
+      // Static hosting (GitHub Pages) or server without API key -> built-in ALAYA assistant
+      const localReply = buildLocalAlayaReply({
+        query,
+        languageName: currentLanguage.name,
+        connectionStatus,
+        telemetry,
+        history,
+        reports: activeReports,
+        vacuumState,
+        recentLogs: eventLogs,
+      });
 
       setMessages((prev) => [
         ...prev,
         {
           id: `m-${Date.now()}`,
           role: 'model',
-          text: data.reply,
+          text: localReply,
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
-    } catch (err: any) {
+    } catch {
+      const localReply = buildLocalAlayaReply({
+        query,
+        languageName: currentLanguage.name,
+        connectionStatus,
+        telemetry,
+        history,
+        reports: activeReports,
+        vacuumState,
+        recentLogs: eventLogs,
+      });
       setMessages((prev) => [
         ...prev,
         {
-          id: `err-${Date.now()}`,
+          id: `m-${Date.now()}`,
           role: 'model',
-          text: formatReadableChatError(err?.message || 'Network error'),
+          text: localReply,
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          retryQuery: query,
         },
       ]);
     } finally {

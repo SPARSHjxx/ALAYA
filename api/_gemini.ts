@@ -3,9 +3,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 function getGeminiClient(): GoogleGenAI {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets (or .env).'
-    );
+    throw new Error('SERVER_GEMINI_UNAVAILABLE');
   }
   return new GoogleGenAI({
     apiKey,
@@ -79,10 +77,10 @@ function isTransientError(err: any): boolean {
 export function extractCleanGeminiError(err: any): { status: number; message: string } {
   const raw = String(err?.message || err || 'Chatbot request failed').trim();
 
-  if (/GEMINI_API_KEY|API_KEY_INVALID|PERMISSION_DENIED|API key not valid/i.test(raw)) {
+  if (/SERVER_GEMINI_UNAVAILABLE|GEMINI_API_KEY|API_KEY_INVALID|PERMISSION_DENIED|API key not valid/i.test(raw)) {
     return {
-      status: 403,
-      message: 'GEMINI_API_KEY is missing or invalid. Please check Settings > Secrets.',
+      status: 503,
+      message: 'Cloud AI unavailable on this host; local assistant mode active.',
     };
   }
 
