@@ -36,7 +36,6 @@ import { HowItWorksPage } from './pages/HowItWorksPage';
 import { PrivacyPage } from './pages/PrivacyPage';
 import { AlayaChatbot } from './components/AlayaChatbot';
 import { LanguageProvider } from './i18n/LanguageContext';
-import { NavSectionId } from './config/siteContent';
 import {
   loadStoredTelemetryHistory,
   saveTelemetryHistory,
@@ -768,22 +767,6 @@ function AppContent() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectSection = useCallback((sectionId: NavSectionId | 'book-a-demo' | string) => {
-    setActiveTab('home');
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        if (sectionId === 'home') {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-          return;
-        }
-        const target = document.getElementById(sectionId);
-        if (target) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      }, 40);
-    });
-  }, []);
-
   const handleClearLogs = () => {
     setEventLogs([]);
   };
@@ -826,8 +809,13 @@ function AppContent() {
       {/* Full-screen Background Video with darker rgba(6, 11, 28, 0.92) overlay */}
       <BackgroundVideo />
 
-      {/* Top Navigation Bar */}
-      <Navbar activeTab={activeTab} onSelectSection={handleSelectSection} />
+      {/* Top Navigation Bar with Traffic Light Motif */}
+      <Navbar
+        activeTab={activeTab}
+        onNavigate={handleNavigate}
+        connectionStatus={connectionStatus}
+        currentBand={telemetry.band}
+      />
 
       {/* Toast Notification Banner */}
       {toastMessage && (
@@ -842,7 +830,9 @@ function AppContent() {
         {activeTab === 'home' && (
           <HomePage
             onNavigate={handleNavigate}
-            onScrollToSection={handleSelectSection}
+            onConnectBox={handleConnectBox}
+            isSerialSupported={isWebSerialSupported()}
+            onStartSimulator={handleStartSimulator}
           />
         )}
 
@@ -904,7 +894,7 @@ function AppContent() {
       </main>
 
       {/* Footer */}
-      <Footer onSelectSection={handleSelectSection} />
+      <Footer onNavigate={handleNavigate} />
 
       {/* ALAYA Interactive Chatbot & Toggleable Mascot */}
       <AlayaChatbot

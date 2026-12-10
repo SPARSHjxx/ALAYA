@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { handleAlayaChat, handleUiTranslate, extractCleanGeminiError } from './api/_gemini.ts';
-import { validateDemoRequest } from './api/demo-requests.ts';
 
 dotenv.config();
 
@@ -699,76 +698,6 @@ async function createServer() {
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Failed to relay alert to ntfy.sh' });
     }
-  });
-
-  // 8. Demo Booking Requests (validated + saved to data/demo-requests.json)
-  const demoStoragePath = path.resolve(__dirname, 'data', 'demo-requests.json');
-  const readStoredDemoRequests = (): Array<Record<string, unknown>> => {
-    try {
-      if (fs.existsSync(demoStoragePath)) {
-        const raw = fs.readFileSync(demoStoragePath, 'utf8');
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed : [];
-      }
-    } catch {
-      // Ignore read errors
-    }
-    return [];
-  };
-  const inMemoryDemoRequests: Array<Record<string, unknown>> = readStoredDemoRequests();
-
-  app.get('/api/demo-requests', (_req, res) => {
-    res.json({
-      ok: true,
-      count: inMemoryDemoRequests.length,
-      requests: inMemoryDemoRequests.slice(0, 25),
-    });
-  });
-
-  app.post('/api/demo-requests', async (req, res) => {
-    const check = validateDemoRequest(req.body);
-    if (!check.valid || !check.data) {
-      res.status(400).json({ ok: false, error: check.error });
-      return;
-    }
-
-    const record = {
-      id: `DEMO-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
-      createdAt: new Date().toISOString(),
-      ...check.data,
-    };
-
-    inMemoryDemoRequests.unshift(record);
-    if (inMemoryDemoRequests.length > 200) {
-      inMemoryDemoRequests.pop();
-    }
-
-    try {
-      fs.mkdirSync(path.dirname(demoStoragePath), { recursive: true });
-      fs.writeFileSync(demoStoragePath, JSON.stringify(inMemoryDemoRequests, null, 2), 'utf8');
-    } catch {
-      // Keep in-memory copy if disk is read-only
-    }
-
-    const webhookUrl = process.env.DEMO_WEBHOOK_URL?.trim();
-    if (webhookUrl) {
-      try {
-        await fetch(webhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(record),
-        });
-      } catch {
-        // Optional webhook failure should not fail booking confirmation
-      }
-    }
-
-    res.status(201).json({
-      ok: true,
-      id: record.id,
-      createdAt: record.createdAt,
-      message: 'Thank you for your interest in ALAYA! Our team will contact you soon.',
-    });
   });
 
   if (!IS_PROD) {

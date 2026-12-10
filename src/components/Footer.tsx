@@ -1,132 +1,56 @@
 import React from 'react';
-import { Mail, Phone, MapPin, Instagram, Linkedin } from 'lucide-react';
-import { NavSectionId, SITE_CONTENT } from '../config/siteContent';
-import { AlayaLogoMark } from './Navbar';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface FooterProps {
-  onSelectSection: (sectionId: NavSectionId | 'book-a-demo') => void;
+  onNavigate: (tab: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy') => void;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onSelectSection }) => {
-  const { brand, footer, navigation } = SITE_CONTENT;
+export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
+  const { t, currentLanguage } = useLanguage();
 
   return (
     <footer
-      id="contact"
-      className="w-full border-t border-white/10 bg-[#050918] py-14 px-4 sm:px-8 mt-8"
+      className="w-full border-t border-[#2F86FF]/20 bg-[#0A1433]/90 py-10 px-4 sm:px-8 mt-16"
+      dir={currentLanguage.rtl ? 'rtl' : 'ltr'}
     >
-      <div className="max-w-6xl mx-auto">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-10 pb-10 border-b border-white/10">
-          {/* Brand Column */}
-          <div className="md:col-span-5 space-y-3">
-            <div className="flex items-center gap-2.5">
-              <AlayaLogoMark className="w-8 h-8 shrink-0" />
-              <span className="font-heading font-bold text-lg text-white">
-                {brand.name}
-              </span>
-            </div>
-            <p className="text-sm font-medium text-indigo-200">
-              {footer.slogan}
-            </p>
-            <p className="text-xs text-slate-400 leading-relaxed max-w-sm">
-              {brand.fullName}. Built for clean, privacy-safe institutional washroom operations across India.
-            </p>
+      <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="font-heading font-black text-lg text-white">ALAYA</span>
+            <span className="text-[#9AA3B5]">·</span>
+            <span className="text-xs font-mono text-[#C6F432]">clean restrooms, predicted</span>
           </div>
-
-          {/* Navigation Column */}
-          <div className="md:col-span-3 space-y-3">
-            <h3 className="text-xs font-semibold tracking-wide text-slate-400">
-              Navigation
-            </h3>
-            <ul className="space-y-2 text-sm text-slate-300">
-              {navigation.links.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectSection(item.id)}
-                    className="hover:text-white transition-colors cursor-pointer"
-                  >
-                    {item.label}
-                  </button>
-                </li>
-              ))}
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onSelectSection('book-a-demo')}
-                  className="text-indigo-300 hover:text-white transition-colors cursor-pointer font-medium"
-                >
-                  {navigation.primaryCtaLabel}
-                </button>
-              </li>
-            </ul>
-          </div>
-
-          {/* Contact Placeholders & Configurable Social Links */}
-          <div className="md:col-span-4 space-y-4">
-            <h3 className="text-xs font-semibold tracking-wide text-slate-400">
-              {footer.contact.heading}
-            </h3>
-
-            <div className="space-y-2.5 text-sm text-slate-300">
-              <div className="flex items-center gap-2.5">
-                <Mail className="w-4 h-4 text-indigo-300 shrink-0" />
-                <a
-                  href={`mailto:${footer.contact.emailPlaceholder}`}
-                  className="hover:text-white transition-colors break-all"
-                >
-                  {footer.contact.emailPlaceholder}
-                </a>
-              </div>
-
-              <div className="flex items-center gap-2.5">
-                <Phone className="w-4 h-4 text-indigo-300 shrink-0" />
-                <span className="font-mono tabular-nums">
-                  {footer.contact.phonePlaceholder}
-                </span>
-              </div>
-
-              <div className="flex items-start gap-2.5">
-                <MapPin className="w-4 h-4 text-indigo-300 shrink-0 mt-0.5" />
-                <span>{footer.contact.addressPlaceholder}</span>
-              </div>
-            </div>
-
-            <div className="pt-2">
-              <div className="text-xs font-semibold tracking-wide text-slate-400 mb-2">
-                {footer.social.heading}
-              </div>
-              <div className="flex items-center gap-4 text-sm text-slate-300">
-                <a
-                  href={footer.social.instagramPlaceholderUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="ALAYA on Instagram"
-                  className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
-                >
-                  <Instagram className="w-4 h-4 text-indigo-300" />
-                  <span>{footer.social.instagramLabel}</span>
-                </a>
-                <a
-                  href={footer.social.linkedinPlaceholderUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="ALAYA on LinkedIn"
-                  className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
-                >
-                  <Linkedin className="w-4 h-4 text-indigo-300" />
-                  <span>{footer.social.linkedinLabel}</span>
-                </a>
-              </div>
-            </div>
-          </div>
+          <p className="text-xs text-[#9AA3B5] mt-1">
+            AI-enabled Lavatory & Hygiene Assistant · Measures the room, not the person.
+          </p>
         </div>
 
-        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <span>
-            &copy; {new Date().getFullYear()} {footer.copyrightNote}
+        {/* Clean Nav Links */}
+        <div className="flex flex-wrap items-center gap-6 text-xs text-[#9AA3B5]">
+          <button onClick={() => onNavigate('home')} className="hover:text-white transition-colors cursor-pointer">
+            {t('navHome')}
+          </button>
+          <button onClick={() => onNavigate('dashboard')} className="hover:text-white transition-colors cursor-pointer">
+            {t('navDashboard')}
+          </button>
+          <button onClick={() => onNavigate('report')} className="hover:text-white transition-colors cursor-pointer">
+            {t('navReport')}
+          </button>
+          <button onClick={() => onNavigate('how-it-works')} className="hover:text-white transition-colors cursor-pointer">
+            {t('navHowItWorks')}
+          </button>
+          <button onClick={() => onNavigate('privacy')} className="hover:text-white transition-colors cursor-pointer">
+            {t('navPrivacy')}
+          </button>
+        </div>
+
+        <div className="text-right">
+          <span className="text-[11px] font-mono text-[#9AA3B5] block">
+            School Science Exhibition 2026
           </span>
-          <span>{brand.fullName}</span>
+          <span className="text-[11px] text-[#2F86FF] block mt-0.5">
+            Arduino Uno · Web Serial API
+          </span>
         </div>
       </div>
     </footer>
