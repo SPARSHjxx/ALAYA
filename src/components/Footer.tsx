@@ -2,7 +2,7 @@ import React from 'react';
 import { useLanguage } from '../i18n/LanguageContext';
 
 interface FooterProps {
-  onNavigate: (tab: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy') => void;
+  onNavigate: (tab: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy' | 'buy-alaya') => void;
 }
 
 export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
@@ -41,6 +41,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
           </button>
           <button onClick={() => onNavigate('privacy')} className="hover:text-white transition-colors cursor-pointer">
             {t('navPrivacy')}
+          </button>
+          <button onClick={() => onNavigate('buy-alaya')} className="hover:text-white transition-colors cursor-pointer">
+            {t('navBuyAlaya')}
           </button>
         </div>
 

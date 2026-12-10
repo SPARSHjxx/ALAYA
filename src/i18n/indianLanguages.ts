@@ -42,6 +42,7 @@ export const EN_UI_STRINGS = {
   navReport: 'Report',
   navHowItWorks: 'How it works',
   navPrivacy: 'Privacy',
+  navBuyAlaya: 'Buy ALAYA',
   statusLive: 'Arduino Live',
   statusSimulator: 'Simulator',
   statusOffline: 'Offline',

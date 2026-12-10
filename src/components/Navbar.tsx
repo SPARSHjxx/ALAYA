@@ -4,8 +4,8 @@ import { ConnectionStatus } from '../types';
 import { useLanguage } from '../i18n/LanguageContext';
 
 interface NavbarProps {
-  activeTab: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy';
-  onNavigate: (tab: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy') => void;
+  activeTab: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy' | 'buy-alaya';
+  onNavigate: (tab: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy' | 'buy-alaya') => void;
   connectionStatus: ConnectionStatus;
   currentBand: 0 | 1 | 2;
 }
@@ -32,7 +32,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   }, []);
 
   const navItems: Array<{
-    id: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy';
+    id: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy' | 'buy-alaya';
     label: string;
   }> = [
     { id: 'home', label: t('navHome') },
@@ -40,6 +40,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'report', label: t('navReport') },
     { id: 'how-it-works', label: t('navHowItWorks') },
     { id: 'privacy', label: t('navPrivacy') },
+    { id: 'buy-alaya', label: t('navBuyAlaya') },
   ];
 
   const filteredLanguages = languages.filter((item) => {

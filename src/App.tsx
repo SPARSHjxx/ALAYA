@@ -34,6 +34,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ReportPage } from './pages/ReportPage';
 import { HowItWorksPage } from './pages/HowItWorksPage';
 import { PrivacyPage } from './pages/PrivacyPage';
+import { BuyAlayaPage } from './pages/BuyAlayaPage';
 import { AlayaChatbot } from './components/AlayaChatbot';
 import { LanguageProvider } from './i18n/LanguageContext';
 import {
@@ -44,7 +45,7 @@ import {
 } from './services/historyStore';
 
 function AppContent() {
-  const [activeTab, setActiveTab] = useState<'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy' | 'buy-alaya'>('home');
   const [telemetry, setTelemetry] = useState<AlayaTelemetry>(INITIAL_TELEMETRY);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [history, setHistory] = useState<TelemetryHistoryPoint[]>([]);
@@ -762,7 +763,7 @@ function AppContent() {
     serialManager.startSimulator();
   };
 
-  const handleNavigate = (tab: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy') => {
+  const handleNavigate = (tab: 'home' | 'dashboard' | 'report' | 'how-it-works' | 'privacy' | 'buy-alaya') => {
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -891,6 +892,8 @@ function AppContent() {
         {activeTab === 'how-it-works' && <HowItWorksPage />}
 
         {activeTab === 'privacy' && <PrivacyPage />}
+
+        {activeTab === 'buy-alaya' && <BuyAlayaPage />}
       </main>
 
       {/* Footer */}
