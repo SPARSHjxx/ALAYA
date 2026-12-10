@@ -3,13 +3,11 @@ import {
   MessageCircle,
   X,
   Send,
-  Sparkles,
   Bot,
   Loader2,
   Trash2,
   ImagePlus,
   RotateCcw,
-  RefreshCw,
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
@@ -32,7 +30,6 @@ interface ChatMessage {
   role: 'user' | 'model';
   text: string;
   time: string;
-  retryQuery?: string;
 }
 
 interface AlayaChatbotProps {
@@ -47,7 +44,59 @@ interface AlayaChatbotProps {
 const MASCOT_STORAGE_KEY = 'alaya_mascot_enabled';
 const CUSTOM_MASCOT_PHOTO_KEY = 'alaya_custom_mascot_photo_v1';
 
-// Local assistant fallback handles static/GitHub hosting seamlessly when /api/chat is unavailable.
+function renderInlineSegments(text: string): React.ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="px-1.5 py-0.5 rounded bg-[#060B1C] border border-white/10 font-mono text-[11px] text-[#C6F432]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function FormattedMessageText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-1.5 break-words">
+      {lines.map((line, i) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          return <div key={i} className="h-1" />;
+        }
+        const bulletMatch = trimmed.match(/^(?:[•*-])\s+(.*)$/);
+        if (bulletMatch) {
+          return (
+            <div key={i} className="flex items-start gap-2 pl-0.5">
+              <span className="text-[#C6F432] leading-relaxed select-none">•</span>
+              <span className="flex-1 leading-relaxed">
+                {renderInlineSegments(bulletMatch[1])}
+              </span>
+            </div>
+          );
+        }
+        return (
+          <p key={i} className="leading-relaxed">
+            {renderInlineSegments(trimmed)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
 
 async function resizeImageToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -164,7 +213,7 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
         {
           id: `photo-${Date.now()}`,
           role: 'model',
-          text: 'Nayi Mascot photo lag gayi hai aur browser mein save ho gayi hai!',
+          text: 'Nayi Mascot photo lag gayi hai aur browser mein save ho gayi hai.',
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
@@ -193,7 +242,7 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
       {
         id: `photo-reset-${Date.now()}`,
         role: 'model',
-        text: 'Interactive 3D ALAYA Mascot restore ho gaya hai!',
+        text: 'Interactive 3D ALAYA Mascot restore ho gaya hai.',
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       },
     ]);
@@ -213,7 +262,6 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
       time: nowTime,
     };
 
-    // Check if user wants to upload/change mascot photo
     const wantsPhotoUpload =
       /\b(photo|pic|picture|image|dp|avatar)\b.*\b(mascot|mascowt)\b|\b(mascot|mascowt)\b.*\b(photo|pic|picture|image|dp|avatar|change|upload|lagao|laga)\b/i.test(
         query
@@ -227,7 +275,7 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
         {
           id: `m-${Date.now()}`,
           role: 'model',
-          text: 'Bilkul! Aap upar header mein image icon par click karke apni photo abhi mascot par laga sakte hain — ya photo mujhe yahin chat mein bhej dijiye toh main usse permanently code mein add kar dunga.',
+          text: 'Aap header mein image icon par click karke apni custom mascot photo upload kar sakte hain.',
           time: nowTime,
         },
       ]);
@@ -235,7 +283,6 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
       return;
     }
 
-    // Check if user directly asked in chat to attach/enable or remove the mascot
     const wantsMascotOff =
       /\b(mascot|mascowt)\b.*\b(off|remove|hide|hatado|hatao|band|disable)\b|\b(hide|remove|disable)\b.*\b(mascot|mascowt)\b/i.test(
         query
@@ -256,8 +303,8 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
           id: `m-${Date.now()}`,
           role: 'model',
           text: nextState
-            ? 'ALAYA Mascot enabled! Main ab aapka interactive ALAYA Mascot ban gaya hoon. Aap mujhse ALAYA use karne ka tarika, CUS score, ya previous data pooch sakte ho.'
-            : 'ALAYA Mascot turned off. Minimal chat assistant mode active hai — jab chahein header toggle se wapas on kar sakte ho.',
+            ? 'ALAYA Mascot enabled! Aap mujhse ALAYA use karne ka tarika, CUS score, ya previous data pooch sakte ho.'
+            : 'ALAYA Mascot turned off. Minimal chat assistant mode active hai.',
           time: nowTime,
         },
       ]);
@@ -276,7 +323,7 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
         body: JSON.stringify({
           message: query,
           history: updatedHistory
-            .filter((m) => m.id !== 'welcome' && !m.retryQuery)
+            .filter((m) => m.id !== 'welcome')
             .slice(-8)
             .map((m) => ({ role: m.role, text: m.text })),
           context: {
@@ -306,7 +353,6 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
         return;
       }
 
-      // Static hosting (GitHub Pages) or server without API key -> built-in ALAYA assistant
       const localReply = buildLocalAlayaReply({
         query,
         languageName: currentLanguage.name,
@@ -363,11 +409,10 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
     ]);
   };
 
-  const previousSummary = buildPreviousDataSnapshot(history);
+  const activeReportCount = activeReports.filter((r) => r.status === 'active').length;
 
   return (
     <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex flex-col items-end">
-      {/* Hidden File Picker for Custom Mascot Photo */}
       <input
         ref={fileInputRef}
         type="file"
@@ -376,32 +421,24 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
         className="hidden"
       />
 
-      {/* Chat Drawer Panel */}
+      {/* Chat Panel */}
       {isOpen && (
         <div
-          className="mb-3 w-[calc(100vw-2rem)] sm:w-[400px] max-h-[82vh] rounded-2xl bg-[#0A1433] border border-[#2F86FF]/45 shadow-2xl flex flex-col overflow-hidden"
+          className="mb-3 w-[calc(100vw-2rem)] sm:w-[408px] h-[min(620px,calc(100vh-6rem))] rounded-2xl bg-[#081026] border border-[#2F86FF]/35 shadow-2xl flex flex-col overflow-hidden"
           dir={currentLanguage.rtl ? 'rtl' : 'ltr'}
         >
-          {/* Chat Header */}
-          <div className="px-4 py-3 bg-[#101C40] border-b border-[#2F86FF]/25 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+          {/* Header */}
+          <div className="shrink-0 px-4 py-3 bg-[#0E1A3A] border-b border-white/10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               {mascotEnabled && customMascotSrc ? (
-                <div className="w-10 h-10 rounded-xl overflow-hidden border border-[#C6F432]/60 bg-[#0A1433] shrink-0">
-                  <img
-                    src={customMascotSrc}
-                    alt="ALAYA Hygiene Mascot"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
+                <img
+                  src={activeMascotSrc}
+                  alt="ALAYA Assistant"
+                  referrerPolicy="no-referrer"
+                  className="w-9 h-9 rounded-xl object-cover border border-[#C6F432]/50 shrink-0"
+                />
               ) : (
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                    using3DMascot
-                      ? 'bg-[#C6F432]/15 border-[#C6F432]/60 text-[#C6F432]'
-                      : 'bg-[#2F86FF]/20 border-[#2F86FF]/50 text-[#2F86FF]'
-                  }`}
-                >
+                <div className="w-9 h-9 rounded-xl bg-[#2F86FF]/15 border border-[#2F86FF]/40 text-[#C6F432] flex items-center justify-center shrink-0">
                   <Bot className="w-5 h-5" />
                 </div>
               )}
@@ -409,22 +446,21 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
                 <div className="font-heading font-bold text-sm text-white truncate">
                   {t('botTitle')}
                 </div>
-                <div className="text-[11px] font-mono text-[#9AA3B5] truncate">
-                  {using3DMascot ? '3D Interactive Mascot · ' : ''}
-                  {t('botSubtitle')}
+                <div className="text-[11px] font-mono text-[#9AA3B5] truncate tabular-nums">
+                  CUS {telemetry.cus.toFixed(1)} · {activeReportCount} issues · {currentLanguage.shortCode}
                 </div>
               </div>
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              {/* Upload Custom Mascot Photo */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="Upload custom mascot photo"
-                className="p-1.5 rounded-lg text-[#9AA3B5] hover:text-[#C6F432] hover:bg-white/5 transition-colors cursor-pointer"
+                aria-label="Upload custom mascot photo"
+                className="p-2 rounded-lg text-[#9AA3B5] hover:text-[#C6F432] hover:bg-white/5 transition-colors cursor-pointer"
               >
-                <ImagePlus className="w-3.5 h-3.5" />
+                <ImagePlus className="w-4 h-4" />
               </button>
 
               {customMascotSrc && (
@@ -432,82 +468,71 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
                   type="button"
                   onClick={resetMascotPhoto}
                   title="Restore 3D ALAYA mascot"
-                  className="p-1.5 rounded-lg text-[#9AA3B5] hover:text-[#2F86FF] hover:bg-white/5 transition-colors cursor-pointer"
+                  aria-label="Restore 3D ALAYA mascot"
+                  className="p-2 rounded-lg text-[#9AA3B5] hover:text-[#2F86FF] hover:bg-white/5 transition-colors cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-4 h-4" />
                 </button>
               )}
 
-              {/* Mascot Toggle Button */}
               <button
                 type="button"
                 onClick={() => toggleMascot()}
-                title="Toggle ALAYA Mascot"
-                className={`px-2 py-1 rounded-lg text-[11px] font-mono font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                title="Toggle 3D Mascot"
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   mascotEnabled
-                    ? 'bg-[#C6F432]/15 text-[#C6F432] border-[#C6F432]/50'
-                    : 'bg-[#0A1433] text-[#9AA3B5] border-white/15 hover:text-white'
+                    ? 'bg-[#C6F432]/15 text-[#C6F432] border-[#C6F432]/45'
+                    : 'bg-[#081026] text-[#9AA3B5] border-white/15 hover:text-white'
                 }`}
               >
-                {mascotEnabled ? t('botMascotOn') : t('botMascotOff')}
+                {mascotEnabled ? '3D On' : '3D Off'}
               </button>
 
               <button
                 type="button"
                 onClick={clearChat}
-                title="Clear conversation"
-                className="p-1.5 rounded-lg text-[#9AA3B5] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                title="Clear chat"
+                aria-label="Clear chat"
+                className="p-2 rounded-lg text-[#9AA3B5] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-4 h-4" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
                 aria-label="Close chatbot"
-                className="p-1.5 rounded-lg text-[#9AA3B5] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                className="p-2 rounded-lg text-[#9AA3B5] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Live Context Strip */}
-          <div className="px-4 py-1.5 bg-[#060B1C] border-b border-white/5 flex items-center justify-between text-[11px] font-mono text-[#9AA3B5] tabular-nums">
-            <span>
-              CUS: <strong className="text-[#C6F432]">{telemetry.cus.toFixed(1)}</strong> ·{' '}
-              {previousSummary.totalRecordedPoints} pts
-            </span>
-            <span>
-              {activeReports.filter((r) => r.status === 'active').length} active reports ·{' '}
-              {currentLanguage.shortCode}
-            </span>
-          </div>
-
-          {/* Interactive 3D ALAYA Mascot Stage */}
+          {/* Collapsible 3D Mascot Stage */}
           {using3DMascot && (
-            <div className="border-b border-[#2F86FF]/25 bg-[#060B1C]">
-              <div className="px-3 py-1 flex items-center justify-between text-[10px] font-mono text-[#9AA3B5]">
-                <span>3D ALAYA Mascot · Drag to rotate</span>
-                <button
-                  type="button"
-                  onClick={() => setShow3DStage((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[#2F86FF] hover:text-[#C6F432] cursor-pointer"
-                >
-                  <span>{show3DStage ? 'Hide 3D' : 'Show 3D'}</span>
+            <div className="shrink-0 border-b border-white/10 bg-[#060B1C]">
+              <button
+                type="button"
+                onClick={() => setShow3DStage((v) => !v)}
+                className="w-full px-4 py-1.5 flex items-center justify-between text-[11px] font-mono text-[#9AA3B5] hover:text-white transition-colors cursor-pointer"
+              >
+                <span>ALAYA 3D Mascot · Drag to rotate</span>
+                <span className="inline-flex items-center gap-1 text-[#2F86FF]">
+                  <span>{show3DStage ? 'Hide' : 'Show'}</span>
                   {show3DStage ? (
-                    <ChevronUp className="w-3 h-3" />
+                    <ChevronUp className="w-3.5 h-3.5" />
                   ) : (
-                    <ChevronDown className="w-3 h-3" />
+                    <ChevronDown className="w-3.5 h-3.5" />
                   )}
-                </button>
-              </div>
+                </span>
+              </button>
               {show3DStage && (
                 <div
-                  className="w-full h-[204px]"
+                  className="w-full h-[136px]"
                   style={{
                     background:
-                      'radial-gradient(circle at 50% 45%, rgba(47, 134, 255, 0.28) 0%, rgba(16, 28, 64, 0.72) 58%, rgba(6, 11, 28, 1) 100%)',
+                      'radial-gradient(circle at 50% 48%, rgba(47, 134, 255, 0.24) 0%, rgba(12, 22, 52, 0.7) 58%, rgba(6, 11, 28, 1) 100%)',
                   }}
                 >
                   <Alaya3DMascot band={telemetry.band} interactive />
@@ -516,87 +541,81 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
             </div>
           )}
 
-          {/* Messages List */}
+          {/* Scrollable Messages Area */}
           <div
             ref={scrollRef}
-            className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-[180px] max-h-[290px]"
+            className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3.5 bg-[#081026]"
           >
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
               return (
                 <div
                   key={msg.id}
-                  className={`flex items-end gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}
+                  className={`flex items-end gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}
                 >
-                  {!isUser && mascotEnabled && customMascotSrc && (
-                    <img
-                      src={activeMascotSrc}
-                      alt="ALAYA Mascot"
-                      referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-full object-cover border border-[#C6F432]/50 shrink-0"
-                    />
+                  {!isUser && (
+                    mascotEnabled && customMascotSrc ? (
+                      <img
+                        src={activeMascotSrc}
+                        alt="ALAYA"
+                        referrerPolicy="no-referrer"
+                        className="w-7 h-7 rounded-lg object-cover border border-[#C6F432]/40 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-7 h-7 rounded-lg bg-[#101C40] border border-[#2F86FF]/35 text-[#C6F432] flex items-center justify-center shrink-0">
+                        <Bot className="w-3.5 h-3.5" />
+                      </div>
+                    )
                   )}
-                  <div
-                    className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap ${
-                      isUser
-                        ? 'bg-[#2F86FF] text-white rounded-br-sm'
-                        : 'bg-[#101C40] border border-[#2F86FF]/25 text-white/95 rounded-bl-sm'
-                    }`}
-                  >
-                    <div>{msg.text}</div>
-                    {msg.retryQuery && (
-                      <button
-                        type="button"
-                        onClick={() => handleSend(msg.retryQuery)}
-                        disabled={isLoading}
-                        className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#2F86FF]/20 hover:bg-[#2F86FF]/35 border border-[#2F86FF]/50 text-[11px] font-mono text-[#C6F432] transition-colors cursor-pointer"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                        <span>Retry</span>
-                      </button>
-                    )}
+
+                  <div className={`max-w-[82%] flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
+                    <div
+                      className={`px-3.5 py-2.5 text-[13px] rounded-2xl ${
+                        isUser
+                          ? 'bg-[#2F86FF] text-white rounded-br-md'
+                          : 'bg-[#101C40] border border-[#2F86FF]/25 text-white/95 rounded-bl-md'
+                      }`}
+                    >
+                      <FormattedMessageText text={msg.text} />
+                    </div>
+                    <span className="mt-1 px-1 text-[10px] font-mono text-[#9AA3B5]/70 tabular-nums">
+                      {msg.time}
+                    </span>
                   </div>
                 </div>
               );
             })}
 
             {isLoading && (
-              <div className="flex items-center gap-2 text-xs font-mono text-[#9AA3B5]">
+              <div className="flex items-center gap-2 text-xs font-mono text-[#9AA3B5] pl-1">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C6F432]" />
-                <span>Analyzing telemetry &amp; previous records...</span>
+                <span>Thinking...</span>
               </div>
             )}
           </div>
 
-          {/* Quick Starter Questions */}
-          <div className="px-3 py-2 border-t border-white/10 bg-[#0A1433] flex flex-wrap gap-1.5">
+          {/* Single-Row Quick Prompts Rail */}
+          <div className="shrink-0 px-3 py-2 border-t border-white/10 bg-[#0B1533] flex items-center gap-2 overflow-x-auto">
             <button
               type="button"
               onClick={() => handleSend(t('botChipHow'))}
-              className="px-2.5 py-1 rounded-lg bg-[#101C40] hover:bg-[#162552] border border-[#2F86FF]/30 text-[11px] font-mono text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="px-3 py-1.5 rounded-lg bg-[#12204A] hover:bg-[#1B2E66] border border-[#2F86FF]/30 text-xs font-sans text-white/90 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {t('botChipHow')}
             </button>
             <button
               type="button"
               onClick={() => handleSend(t('botChipScore'))}
-              className="px-2.5 py-1 rounded-lg bg-[#101C40] hover:bg-[#162552] border border-[#2F86FF]/30 text-[11px] font-mono text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="px-3 py-1.5 rounded-lg bg-[#12204A] hover:bg-[#1B2E66] border border-[#2F86FF]/30 text-xs font-sans text-white/90 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {t('botChipScore')}
             </button>
             <button
               type="button"
               onClick={() => handleSend(t('botChipPrev'))}
-              className="px-2.5 py-1 rounded-lg bg-[#101C40] hover:bg-[#162552] border border-[#2F86FF]/30 text-[11px] font-mono text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="px-3 py-1.5 rounded-lg bg-[#12204A] hover:bg-[#1B2E66] border border-[#2F86FF]/30 text-xs font-sans text-white/90 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {t('botChipPrev')}
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleMascot()}
-              className="px-2.5 py-1 rounded-lg bg-[#101C40] hover:bg-[#162552] border border-[#C6F432]/40 text-[11px] font-mono text-[#C6F432] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {t('botChipMascot')}
             </button>
           </div>
 
@@ -606,20 +625,20 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
               e.preventDefault();
               handleSend();
             }}
-            className="p-2.5 bg-[#060B1C] border-t border-[#2F86FF]/20 flex items-center gap-2"
+            className="shrink-0 p-3 bg-[#060B1C] border-t border-white/10 flex items-center gap-2"
           >
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={t('botPlaceholder')}
-              className="flex-1 px-3 py-2 rounded-xl bg-[#0A1433] border border-[#2F86FF]/30 focus:border-[#2F86FF] text-xs text-white placeholder-[#9AA3B5]/70 outline-none"
+              className="min-w-0 flex-1 h-10 px-3.5 rounded-xl bg-[#0D1838] border border-[#2F86FF]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F86FF] text-[13px] text-white placeholder-[#9AA3B5]/70"
             />
             <button
               type="submit"
               disabled={!input.trim() || isLoading}
               aria-label="Send message"
-              className="p-2.5 rounded-xl bg-[#2F86FF] hover:bg-[#2570d8] disabled:opacity-40 text-white transition-colors shrink-0 cursor-pointer"
+              className="h-10 w-10 rounded-xl bg-[#2F86FF] hover:bg-[#2570d8] disabled:opacity-40 text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
             >
               <Send className="w-4 h-4" />
             </button>
@@ -627,27 +646,26 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
         </div>
       )}
 
-      {/* Floating 3D Mascot / Minimal Chat Launcher Button */}
+      {/* Floating Launcher */}
       <button
         type="button"
         onClick={() => setIsOpen((v) => !v)}
         aria-label={isOpen ? 'Close ALAYA Assistant' : 'Open ALAYA Assistant'}
-        className="group flex items-center gap-2.5 cursor-pointer focus:outline-none"
+        className="group flex items-center gap-2.5 cursor-pointer focus-visible:outline-none"
       >
         {!isOpen && mascotEnabled && (
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#101C40] border border-[#2F86FF]/45 text-xs font-heading font-semibold text-white shadow-xl group-hover:border-[#C6F432]/60 transition-colors whitespace-nowrap">
-            <Sparkles className="w-3.5 h-3.5 text-[#C6F432]" />
-            <span>{t('botTitle')}</span>
+          <span className="hidden sm:inline-flex items-center px-3.5 py-2 rounded-xl bg-[#0E1A3A] border border-[#2F86FF]/40 text-xs font-heading font-semibold text-white shadow-xl group-hover:border-[#C6F432]/60 transition-colors whitespace-nowrap">
+            {t('botTitle')}
           </span>
         )}
 
         {isOpen ? (
-          <div className="w-12 h-12 rounded-2xl bg-[#101C40] hover:bg-[#162552] border border-[#2F86FF]/50 text-white flex items-center justify-center shadow-[0_8px_25px_rgba(47,134,255,0.45)] transition-transform group-hover:scale-105">
+          <div className="w-12 h-12 rounded-2xl bg-[#0E1A3A] hover:bg-[#162552] border border-[#2F86FF]/45 text-white flex items-center justify-center shadow-lg transition-transform group-hover:scale-105">
             <X className="w-5 h-5 text-[#C6F432]" />
           </div>
         ) : using3DMascot ? (
           <div
-            className="relative w-16 h-16 rounded-2xl overflow-hidden border-2 border-[#C6F432]/85 shadow-[0_8px_28px_rgba(47,134,255,0.5)] group-hover:scale-105 transition-transform"
+            className="relative w-14 h-14 rounded-2xl overflow-hidden border-2 border-[#C6F432]/85 shadow-lg group-hover:scale-105 transition-transform"
             style={{
               background:
                 'radial-gradient(circle at 50% 45%, rgba(47, 134, 255, 0.35) 0%, rgba(10, 20, 51, 1) 100%)',
@@ -656,7 +674,7 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
             <Alaya3DMascot band={telemetry.band} compact interactive={false} />
           </div>
         ) : mascotEnabled && customMascotSrc ? (
-          <div className="relative w-14 h-14 rounded-2xl overflow-hidden border-2 border-[#C6F432]/80 bg-[#0A1433] shadow-[0_8px_28px_rgba(47,134,255,0.45)] group-hover:scale-105 transition-transform">
+          <div className="relative w-14 h-14 rounded-2xl overflow-hidden border-2 border-[#C6F432]/80 bg-[#0A1433] shadow-lg group-hover:scale-105 transition-transform">
             <img
               src={customMascotSrc}
               alt="ALAYA Mascot Assistant"
@@ -665,8 +683,8 @@ export const AlayaChatbot: React.FC<AlayaChatbotProps> = ({
             />
           </div>
         ) : (
-          <div className="w-13 h-13 rounded-2xl bg-[#2F86FF] hover:bg-[#2570d8] border border-white/20 text-white flex items-center justify-center shadow-[0_8px_25px_rgba(47,134,255,0.45)] group-hover:scale-105 transition-transform">
-            <MessageCircle className="w-6 h-6" />
+          <div className="w-12 h-12 rounded-2xl bg-[#2F86FF] hover:bg-[#2570d8] border border-white/20 text-white flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
+            <MessageCircle className="w-5 h-5" />
           </div>
         )}
       </button>
