@@ -6,12 +6,12 @@ import {
   AlertCircle,
   Copy,
   Check,
-  ShieldCheck,
   X,
   Loader2,
 } from 'lucide-react';
-import alayaUnitPhoto from '../assets/images/alaya_smart_box_hero_1793812160975.jpg';
 import { useLanguage } from '../i18n/LanguageContext';
+
+export const BUY_UNIT_PHOTO_HTML = '/assets/aistudio/ALAYA_Photo_Only_ef617d87.html';
 
 /**
  * Optional backend endpoint for demo enquiries (e.g. '/api/demo-requests' or Formspree URL).
@@ -59,7 +59,6 @@ type SubmissionResult =
 
 export const BuyAlayaPage: React.FC = () => {
   const { currentLanguage } = useLanguage();
-  const [imageError, setImageError] = useState(false);
   const [showDemoForm, setShowDemoForm] = useState(false);
   const [form, setForm] = useState<DemoFormState>(INITIAL_FORM_STATE);
   const [result, setResult] = useState<SubmissionResult>({ kind: 'idle' });
@@ -210,28 +209,13 @@ export const BuyAlayaPage: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           {/* ALAYA Product Image */}
           <div className="lg:col-span-5">
-            <div className="relative rounded-xl overflow-hidden aspect-[4/3] bg-[#0A1433] border border-[#2F86FF]/35">
-              {!imageError ? (
-                <img
-                  src={alayaUnitPhoto}
-                  onError={() => {
-                    if (!imageError) setImageError(true);
-                  }}
-                  alt="ALAYA Smart Hygiene Unit"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#0A1433]">
-                  <ShieldCheck className="w-10 h-10 text-[#2F86FF] mb-2" />
-                  <span className="font-heading font-bold text-sm text-white">
-                    ALAYA Smart Hygiene Unit
-                  </span>
-                  <span className="text-xs font-mono text-[#9AA3B5] mt-1">
-                    Camera-Free Wall Sensor Unit
-                  </span>
-                </div>
-              )}
+            <div className="relative rounded-xl overflow-hidden aspect-[3/2] bg-white border border-[#2F86FF]/35">
+              <iframe
+                src={BUY_UNIT_PHOTO_HTML}
+                title="ALAYA Smart Hygiene Unit"
+                className="w-full h-full border-0 block"
+                loading="eager"
+              />
             </div>
           </div>
 
